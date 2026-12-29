@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Letterdash — Multiplayer Word Party Game</title>
+    <meta name="description" content="A modern synchronous multiplayer Scattergories-style word party game with QR code joining, live countdown timers, automatic duplicate flagging, multi-word alliteration bonuses, and round leaderboards." />
+    <meta property="og:title" content="Letterdash — Multiplayer Word Party Game" />
+    <meta property="og:description" content="Scan the QR code, roll the letter, race the timer, and score unique alliterative answers together." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F7F5F0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        if (localStorage.getItem('letterdash.theme.v1') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-[#F7F5F0] dark:bg-[#111318] text-[#18181B] dark:text-[#F4F4F6] antialiased selection:bg-[#1D4ED8]/15 dark:selection:bg-[#3B82F6]/30 selection:text-[#1D4ED8] dark:selection:text-[#93C5FD]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

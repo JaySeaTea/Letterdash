@@ -1,0 +1,235 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeAlliteration,
+  buildInitialRoundScores,
+  checkStartsWithLetter,
+  computeCategoryTotal,
+  computeRankings,
+  extractSignificantWords,
+  formatTimer,
+  getTimerAudioCue,
+  normalizeAnswer,
+  rollNextLetter,
+} from './rules';
+import type { PlayerState } from './types';
+
+test('normalizeAnswer strips punctuation, case, accents, and leading articles', () => {
+  assert.equal(normalizeAnswer('  The Matrix!  '), 'matrix');
+  assert.equal(normalizeAnswer('matrix'), 'matrix');
+  assert.equal(normalizeAnswer('A Big Cat'), 'big cat');
+  assert.equal(normalizeAnswer('An Apple.'), 'apple');
+  assert.equal(normalizeAnswer('Pokémon'), 'pokemon');
+  assert.equal(normalizeAnswer('   '), '');
+});
+
+test('extractSignificantWords ignores filler words', () => {
+  assert.deepEqual(extractSignificantWords('Beauty and the Beast'), [
+    'Beauty',
+    'Beast',
+  ]);
+  assert.deepEqual(extractSignificantWords('Lord of the Rings'), [
+    'Lord',
+    'Rings',
+  ]);
+  assert.deepEqual(extractSignificantWords('Big Brave Brown Bear'), [
+    'Big',
+    'Brave',
+    'Brown',
+    'Bear',
+  ]);
+});
+
+test('checkStartsWithLetter ignores leading articles', () => {
+  assert.equal(checkStartsWithLetter('The Beatles', 'B'), true);
+  assert.equal(checkStartsWithLetter('A Banana', 'B'), true);
+  assert.equal(checkStartsWithLetter('Apple', 'B'), false);
+  assert.equal(checkStartsWithLetter('', 'B'), false);
+});
+
+test('analyzeAlliteration awards +1 per extra matching word, ignoring fillers', () => {
+  assert.deepEqual(analyzeAlliteration('Bear', 'B'), {
+    matchingWords: ['Bear'],
+    matchingWordCount: 1,
+    detectedBonus: 0,
+  });
+
+  assert.deepEqual(analyzeAlliteration('Brown Bear', 'B'), {
+    matchingWords: ['Brown', 'Bear'],
+    matchingWordCount: 2,
+    detectedBonus: 1,
+  });
+
+  assert.deepEqual(analyzeAlliteration('Big Brown Bear', 'B'), {
+    matchingWords: ['Big', 'Brown', 'Bear'],
+    matchingWordCount: 3,
+    detectedBonus: 2,
+  });
+
+  assert.deepEqual(analyzeAlliteration('Beauty and the Beast', 'B'), {
+    matchingWords: ['Beauty', 'Beast'],
+    matchingWordCount: 2,
+    detectedBonus: 1,
+  });
+
+  assert.deepEqual(analyzeAlliteration('Big Bold Brave Brown Bear', 'B'), {
+    matchingWords: ['Big', 'Bold', 'Brave', 'Brown', 'Bear'],
+    matchingWordCount: 5,
+    detectedBonus: 4,
+  });
+
+  // Does not start with letter -> no bonus
+  assert.deepEqual(analyzeAlliteration('Very Big Bear', 'B'), {
+    matchingWords: ['Big', 'Bear'],
+    matchingWordCount: 2,
+    detectedBonus: 0,
+  });
+});
+
+test('computeCategoryTotal computes base + unbounded bonus only when unique', () => {
+  assert.deepEqual(computeCategoryTotal(true, 0), {
+    baseAwarded: 1,
+    bonusAwarded: 0,
+    total: 1,
+  });
+  assert.deepEqual(computeCategoryTotal(true, 3), {
+    baseAwarded: 1,
+    bonusAwarded: 3,
+    total: 4,
+  });
+  assert.deepEqual(computeCategoryTotal(false, 4), {
+    baseAwarded: 0,
+    bonusAwarded: 0,
+    total: 0,
+  });
+});
+
+test('buildInitialRoundScores flags duplicates, blanks, invalid letters, and alliteration', () => {
+  const scores = buildInitialRoundScores(
+    [
+      {
+        id: 'p1',
+        name: 'Alex',
+        answers: {
+          0: 'The Bear',
+          1: 'Big Brown Bear',
+          2: 'Apple',
+          3: '',
+        },
+      },
+      {
+        id: 'p2',
+        name: 'Maya',
+        answers: {
+          0: 'bear!',
+          1: 'Beauty and the Beast',
+          2: 'Banana',
+          3: 'Blue Berry Blast',
+        },
+      },
+    ],
+    4,
+    'B'
+  );
+
+  // Category 0: duplicate ("The Bear" vs "bear!")
+  assert.equal(scores.p1[0].isUnique, false);
+  assert.equal(scores.p1[0].total, 0);
+  assert.deepEqual(scores.p1[0].duplicateOfNames, ['Maya']);
+  assert.equal(scores.p2[0].isUnique, false);
+  assert.deepEqual(scores.p2[0].duplicateOfNames, ['Alex']);
+
+  // Category 1: unique with multi-word alliteration
+  assert.equal(scores.p1[1].isUnique, true);
+  assert.equal(scores.p1[1].matchingWordCount, 3);
+  assert.equal(scores.p1[1].bonusPoints, 2);
+  assert.equal(scores.p1[1].total, 3);
+
+  assert.equal(scores.p2[1].isUnique, true);
+  assert.equal(scores.p2[1].matchingWordCount, 2);
+  assert.equal(scores.p2[1].bonusPoints, 1);
+  assert.equal(scores.p2[1].total, 2);
+
+  // Category 2: invalid starting letter for Alex, valid for Maya
+  assert.equal(scores.p1[2].startsWithLetter, false);
+  assert.equal(scores.p1[2].isUnique, false);
+  assert.equal(scores.p1[2].total, 0);
+  assert.equal(scores.p2[2].startsWithLetter, true);
+  assert.equal(scores.p2[2].total, 1);
+
+  // Category 3: blank vs 3-word alliteration
+  assert.equal(scores.p1[3].isBlank, true);
+  assert.equal(scores.p1[3].confirmed, true);
+  assert.equal(scores.p2[3].total, 3);
+});
+
+test('rollNextLetter avoids repeats when configured and handles exhaustion', () => {
+  const used = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T'];
+  assert.equal(rollNextLetter(false, true, used, 0), 'W');
+  // All classic letters used -> falls back to full classic pool
+  const allClassic = [...used, 'W'];
+  assert.equal(rollNextLetter(false, true, allClassic, 0), 'A');
+  // Include all letters includes Q
+  assert.equal(rollNextLetter(true, false, [], 16 / 26 + 0.001), 'Q');
+});
+
+test('computeRankings uses competition ranking for ties', () => {
+  const makePlayer = (id: string, name: string, totalScore: number): PlayerState => ({
+    id,
+    name,
+    connected: true,
+    isAdmin: false,
+    readyForScoring: false,
+    answers: {},
+    scores: {},
+    roundTotal: 0,
+    totalScore,
+    roundScores: [],
+    scoringCompleted: true,
+  });
+
+  const ranked = computeRankings([
+    makePlayer('1', 'Zoe', 10),
+    makePlayer('2', 'Alex', 15),
+    makePlayer('3', 'Ben', 15),
+    makePlayer('4', 'Cara', 8),
+  ]);
+
+  assert.deepEqual(
+    ranked.map((r) => ({ name: r.player.name, rank: r.rank, tied: r.isTied })),
+    [
+      { name: 'Alex', rank: 1, tied: true },
+      { name: 'Ben', rank: 1, tied: true },
+      { name: 'Zoe', rank: 3, tied: false },
+      { name: 'Cara', rank: 4, tied: false },
+    ]
+  );
+});
+
+test('formatTimer formats M:SS cleanly', () => {
+  assert.equal(formatTimer(125), '2:05');
+  assert.equal(formatTimer(9.2), '0:10');
+  assert.equal(formatTimer(0), '0:00');
+  assert.equal(formatTimer(-3), '0:00');
+});
+
+test('getTimerAudioCue triggers one-minute warning only for rounds over 90s', () => {
+  assert.equal(getTimerAudioCue(61, 60, 120), 'one-minute');
+  assert.equal(getTimerAudioCue(61, 60, 91), 'one-minute');
+  assert.equal(getTimerAudioCue(61, 60, 90), 'none');
+  assert.equal(getTimerAudioCue(61, 60, 60), 'none');
+  assert.equal(getTimerAudioCue(60, 60, 120), 'none');
+  assert.equal(getTimerAudioCue(null, 60, 120), 'none');
+  // Handles slight frame skips across 60s
+  assert.equal(getTimerAudioCue(62, 59, 120), 'one-minute');
+});
+
+test('getTimerAudioCue distinguishes final-tick (10..6) and final-urgent (5..1)', () => {
+  assert.equal(getTimerAudioCue(12, 11, 120), 'none');
+  assert.equal(getTimerAudioCue(11, 10, 120), 'final-tick');
+  assert.equal(getTimerAudioCue(7, 6, 120), 'final-tick');
+  assert.equal(getTimerAudioCue(6, 5, 120), 'final-urgent');
+  assert.equal(getTimerAudioCue(2, 1, 120), 'final-urgent');
+  assert.equal(getTimerAudioCue(1, 0, 120), 'none');
+  assert.equal(getTimerAudioCue(5, 5, 120), 'none');
+});

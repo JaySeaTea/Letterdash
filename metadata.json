@@ -1,0 +1,6 @@
+{
+  "name": "Letterdash",
+  "description": "A modern synchronous multiplayer Scattergories-style word party game with QR code joining, live countdown timers, automatic duplicate flagging, multi-word alliteration bonuses, and round leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
