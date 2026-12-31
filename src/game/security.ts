@@ -65,64 +65,146 @@ function normalizeOrigin(raw: string): string | null {
   }
 }
 
+function normalizeConfigOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'ws:') {
+      return `http://${parsed.host}`.toLowerCase();
+    }
+    if (parsed.protocol === 'wss:') {
+      return `https://${parsed.host}`.toLowerCase();
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function normalizeHostForProtocol(rawHost: string, protocol: 'http:' | 'https:'): string | null {
+  const trimmed = rawHost.trim();
+  if (
+    !trimmed ||
+    /\s/.test(trimmed) ||
+    trimmed.includes('/') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#') ||
+    trimmed.includes('@')
+  ) {
+    return null;
+  }
+  try {
+    return new URL(`${protocol}//${trimmed}`).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function normalizeForwardedProto(raw?: string): 'http:' | 'https:' | null {
+  const first = raw?.split(',')[0]?.trim().toLowerCase();
+  if (!first) return null;
+  if (first === 'https' || first === 'wss') return 'https:';
+  if (first === 'http' || first === 'ws') return 'http:';
+  return null;
+}
+
+export type OriginCheckReason =
+  | 'allowed_missing_origin'
+  | 'allowed_same_origin'
+  | 'allowed_app_url'
+  | 'allowed_origin_list'
+  | 'allowed_dev_localhost'
+  | 'missing_origin'
+  | 'invalid_origin'
+  | 'disallowed_origin';
+
+export interface OriginCheckResult {
+  allowed: boolean;
+  reason: OriginCheckReason;
+}
+
 export interface OriginCheckConfig {
   origin?: string;
   hostHeader?: string;
   forwardedHostHeader?: string;
+  forwardedProtoHeader?: string;
   appUrl?: string;
   allowedOrigins?: string;
   isProd: boolean;
+  requireOrigin?: boolean;
 }
 
 /**
- * Validates WebSocket upgrade Origin headers against same-origin host headers,
+ * Evaluates WebSocket upgrade Origin headers against same-origin host headers
+ * (including reverse-proxy X-Forwarded-Host / X-Forwarded-Proto and default ports),
  * APP_URL, comma-separated ALLOWED_ORIGINS, and localhost/127.0.0.1 in development.
  */
-export function isAllowedOrigin(config: OriginCheckConfig): boolean {
-  const rawOrigin = config.origin?.trim();
-  // Allow non-browser clients without an Origin header (e.g., health checks / CLI tools)
+export function evaluateOrigin(config: OriginCheckConfig): OriginCheckResult {
+  // Omitted Origin header: allow non-browser clients (e.g., health checks / CLI tools) unless required.
+  if (config.origin === undefined) {
+    if (config.requireOrigin) {
+      return { allowed: false, reason: 'missing_origin' };
+    }
+    return { allowed: true, reason: 'allowed_missing_origin' };
+  }
+
+  // Explicitly present but blank Origin header is malformed/missing.
+  const rawOrigin = config.origin.trim();
   if (!rawOrigin) {
-    return true;
+    return { allowed: false, reason: 'missing_origin' };
   }
 
   const normalizedOrigin = normalizeOrigin(rawOrigin);
   if (!normalizedOrigin) {
-    return false;
+    return { allowed: false, reason: 'invalid_origin' };
   }
 
   let parsedOrigin: URL;
   try {
     parsedOrigin = new URL(normalizedOrigin);
   } catch {
-    return false;
+    return { allowed: false, reason: 'invalid_origin' };
   }
 
-  // Same-origin match against X-Forwarded-Host (first entry) or Host header
-  const candidateHosts = [
-    config.forwardedHostHeader?.split(',')[0]?.trim(),
-    config.hostHeader?.trim(),
-  ].filter((h): h is string => Boolean(h));
-
-  for (const host of candidateHosts) {
-    if (parsedOrigin.host.toLowerCase() === host.toLowerCase()) {
-      return true;
-    }
-  }
+  const originProtocol = parsedOrigin.protocol === 'https:' ? 'https:' : 'http:';
+  const forwardedProto = normalizeForwardedProto(config.forwardedProtoHeader);
 
   // Exact origin match against APP_URL
   if (config.appUrl) {
-    const allowedAppOrigin = normalizeOrigin(config.appUrl);
+    const allowedAppOrigin = normalizeConfigOrigin(config.appUrl);
     if (allowedAppOrigin && normalizedOrigin === allowedAppOrigin) {
-      return true;
+      return { allowed: true, reason: 'allowed_app_url' };
     }
   }
 
   // Exact origin match against comma-separated ALLOWED_ORIGINS
   if (config.allowedOrigins) {
     for (const entry of config.allowedOrigins.split(',')) {
-      const normalized = normalizeOrigin(entry);
+      const normalized = normalizeConfigOrigin(entry);
       if (normalized && normalizedOrigin === normalized) {
-        return true;
+        return { allowed: true, reason: 'allowed_origin_list' };
+      }
+    }
+  }
+
+  // Same-origin match against X-Forwarded-Host (first entry) or Host header.
+  // If the reverse proxy explicitly terminated TLS (X-Forwarded-Proto: https/wss),
+  // do not accept an http:// downgrade via same-origin host matching.
+  const isHttpsDowngrade = forwardedProto === 'https:' && originProtocol === 'http:';
+  if (!isHttpsDowngrade) {
+    const candidateHosts = [
+      config.forwardedHostHeader?.split(',')[0]?.trim(),
+      config.hostHeader?.trim(),
+    ].filter((h): h is string => Boolean(h));
+
+    for (const host of candidateHosts) {
+      const normalizedHost = normalizeHostForProtocol(host, originProtocol);
+      if (normalizedHost && parsedOrigin.host.toLowerCase() === normalizedHost) {
+        return { allowed: true, reason: 'allowed_same_origin' };
       }
     }
   }
@@ -131,11 +213,19 @@ export function isAllowedOrigin(config: OriginCheckConfig): boolean {
   if (!config.isProd) {
     const hostname = parsedOrigin.hostname.toLowerCase();
     if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') {
-      return true;
+      return { allowed: true, reason: 'allowed_dev_localhost' };
     }
   }
 
-  return false;
+  return { allowed: false, reason: 'disallowed_origin' };
+}
+
+/**
+ * Validates WebSocket upgrade Origin headers against same-origin host headers,
+ * APP_URL, comma-separated ALLOWED_ORIGINS, and localhost/127.0.0.1 in development.
+ */
+export function isAllowedOrigin(config: OriginCheckConfig): boolean {
+  return evaluateOrigin(config).allowed;
 }
 
 /**

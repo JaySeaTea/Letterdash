@@ -4,6 +4,7 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
+import type { Duplex } from 'stream';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { BUILTIN_PACKS, pickCategoriesFromPack } from './src/game/categories';
@@ -25,7 +26,7 @@ import {
   RATE_LIMIT_MAX_MSGS,
   RATE_LIMIT_WINDOW_MS,
   checkSlidingWindowRateLimit,
-  isAllowedOrigin,
+  evaluateOrigin,
   isPlainObject,
   isValidPlayerId,
   isValidRoomCode,
@@ -112,7 +113,62 @@ interface ClientContext {
 }
 
 const rooms = new Map<string, InternalRoom>();
+const socketContexts = new WeakMap<WebSocket, ClientContext>();
 const defaultPack = BUILTIN_PACKS[0];
+
+type LogValue = string | number | boolean | null;
+
+function sanitizeLogField(value: string | undefined | null, maxLen = 200): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = sanitizeText(value, maxLen);
+  return cleaned || null;
+}
+
+function logInfo(event: string, fields: Record<string, LogValue>): void {
+  console.log(
+    JSON.stringify({ ts: new Date().toISOString(), level: 'info', event, ...fields })
+  );
+}
+
+function logWarn(event: string, fields: Record<string, LogValue>): void {
+  console.warn(
+    JSON.stringify({ ts: new Date().toISOString(), level: 'warn', event, ...fields })
+  );
+}
+
+function rejectUpgrade(socket: Duplex, statusCode: 403 | 404, statusText: string): void {
+  if (socket.listenerCount('error') === 0) {
+    socket.on('error', () => {
+      if (!socket.destroyed) socket.destroy();
+    });
+  }
+  if (!socket.destroyed && socket.writable) {
+    const body = statusText;
+    socket.write(
+      `HTTP/1.1 ${statusCode} ${statusText}\r\n` +
+        'Connection: close\r\n' +
+        'Content-Type: text/plain\r\n' +
+        `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+        '\r\n' +
+        body
+    );
+  }
+  socket.destroy();
+}
+
+function rejectUnauthorized(
+  ctx: ClientContext,
+  roomCode: string,
+  msgType: string,
+  message: string
+): void {
+  logWarn('unauthorized_action', { roomCode, type: msgType });
+  sendJson(ctx.ws, {
+    type: 'room:error',
+    code: 'UNAUTHORIZED',
+    message,
+  });
+}
 
 function generateSessionToken(): string {
   return crypto.randomBytes(24).toString('base64url');
@@ -380,6 +436,12 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   ) {
     ctx.rateLimitViolations += 1;
     if (ctx.rateLimitViolations >= MAX_RATE_LIMIT_VIOLATIONS) {
+      logWarn('rate_limit_closed', {
+        roomCode: ctx.roomCode,
+        violations: ctx.rateLimitViolations,
+        maxMsgs: RATE_LIMIT_MAX_MSGS,
+        windowMs: RATE_LIMIT_WINDOW_MS,
+      });
       ctx.ws.close(1008, 'Rate limit exceeded');
       return;
     }
@@ -416,6 +478,11 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
   if (msg.type === 'room:create') {
     if (rooms.size >= MAX_ROOMS) {
+      logWarn('capacity_rejected', {
+        code: 'SERVER_FULL',
+        activeRooms: rooms.size,
+        maxRooms: MAX_ROOMS,
+      });
       sendJson(ctx.ws, {
         type: 'room:error',
         code: 'SERVER_FULL',
@@ -469,6 +536,8 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     ctx.playerId = playerId;
     ctx.sessionToken = sessionToken;
 
+    logInfo('room_created', { roomCode: code, activeRooms: rooms.size });
+
     sendJson(ctx.ws, {
       type: 'session:token',
       code,
@@ -516,6 +585,11 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     if (existing) {
       const expectedToken = room.sessionTokens.get(playerId);
       if (!tokensMatch(expectedToken, suppliedToken)) {
+        logWarn('session_invalid', {
+          roomCode: code,
+          type: msg.type,
+          reason: suppliedToken ? 'token_mismatch' : 'token_missing',
+        });
         sendJson(ctx.ws, {
           type: 'room:error',
           code: 'SESSION_INVALID',
@@ -523,7 +597,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
         });
         return;
       }
-      if (ctx.roomCode && ctx.roomCode !== code) {
+      if (ctx.roomCode && (ctx.roomCode !== code || ctx.playerId !== playerId)) {
         detachClientFromRoom(ctx);
       }
       activeToken = expectedToken!;
@@ -535,6 +609,12 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       }
     } else {
       if (room.players.size >= MAX_PLAYERS_PER_ROOM) {
+        logWarn('capacity_rejected', {
+          code: 'ROOM_FULL',
+          roomCode: code,
+          players: room.players.size,
+          maxPlayers: MAX_PLAYERS_PER_ROOM,
+        });
         sendJson(ctx.ws, {
           type: 'room:error',
           code: 'ROOM_FULL',
@@ -542,7 +622,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
         });
         return;
       }
-      if (ctx.roomCode && ctx.roomCode !== code) {
+      if (ctx.roomCode && (ctx.roomCode !== code || ctx.playerId !== playerId)) {
         detachClientFromRoom(ctx);
       }
       activeToken = generateSessionToken();
@@ -563,16 +643,25 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       }
     }
 
-    // Close previous socket for same player if open (prevents duplicate listeners)
+    // Bind the new socket FIRST so closing the superseded socket can never clear
+    // the new socket's room/player binding or trigger a false disconnect.
     const oldWs = room.sockets.get(playerId);
-    if (oldWs && oldWs !== ctx.ws && oldWs.readyState === WebSocket.OPEN) {
-      oldWs.close();
-    }
-
     room.sockets.set(playerId, ctx.ws);
     ctx.roomCode = code;
     ctx.playerId = playerId;
     ctx.sessionToken = activeToken;
+
+    if (oldWs && oldWs !== ctx.ws) {
+      const oldCtx = socketContexts.get(oldWs);
+      if (oldCtx) {
+        oldCtx.roomCode = null;
+        oldCtx.playerId = null;
+        oldCtx.sessionToken = null;
+      }
+      if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
+        oldWs.close(1000, 'Replaced by new connection');
+      }
+    }
 
     sendJson(ctx.ws, {
       type: 'session:token',
@@ -601,6 +690,11 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (!tokensMatch(room.sessionTokens.get(ctx.playerId), ctx.sessionToken)) {
+    logWarn('session_invalid', {
+      roomCode: ctx.roomCode,
+      type: msg.type,
+      reason: 'token_mismatch',
+    });
     sendJson(ctx.ws, {
       type: 'room:error',
       code: 'SESSION_INVALID',
@@ -610,11 +704,26 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   const sender = room.players.get(ctx.playerId);
-  if (!sender) return;
+  if (!sender) {
+    logWarn('unauthorized_action', {
+      roomCode: room.code,
+      type: msg.type,
+      reason: 'player_not_found',
+    });
+    sendJson(ctx.ws, {
+      type: 'room:error',
+      code: 'SESSION_INVALID',
+      message: 'Your player seat was not found. Please rejoin the room.',
+    });
+    return;
+  }
   const isAdmin = room.adminId === ctx.playerId;
 
   if (msg.type === 'room:update_settings') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can update room settings.');
+      return;
+    }
     if (room.phase !== 'LOBBY' && room.phase !== 'LEADERBOARD') return;
     if (!isPlainObject(parsed.settings)) return;
 
@@ -667,7 +776,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'room:roll_letter') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can roll the letter.');
+      return;
+    }
     if (room.phase !== 'LOBBY' && room.phase !== 'LEADERBOARD') return;
 
     const letter = rollNextLetter(
@@ -682,7 +794,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'room:start_round') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can start the round.');
+      return;
+    }
     if (room.phase !== 'LOBBY' && room.phase !== 'LEADERBOARD') return;
 
     if (room.settings.categories.length === 0) {
@@ -778,14 +893,20 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'room:end_round_early') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can end the round early.');
+      return;
+    }
     if (room.phase !== 'PLAYING') return;
     lockRoundAndEnterScoring(room);
     return;
   }
 
   if (msg.type === 'scoring:advance_player') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can change the spotlighted player.');
+      return;
+    }
     if (room.phase !== 'SCORING') return;
     if (typeof parsed.playerIndex !== 'number' || !Number.isFinite(parsed.playerIndex)) return;
     const maxIdx = Math.max(0, room.scoringState.playerOrder.length - 1);
@@ -812,7 +933,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       ctx.playerId === targetPlayer.id &&
       targetPlayer.id === activePlayerId;
 
-    if (!isAdmin && !isSelfOnSpotlight) return;
+    if (!isAdmin && !isSelfOnSpotlight) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'You can only score your own answers during your spotlight.');
+      return;
+    }
 
     const catIdx = Math.floor(parsed.categoryIndex);
     const existing = targetPlayer.scores[catIdx];
@@ -854,7 +978,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       room.scoringState.playerOrder[room.scoringState.currentPlayerIndex];
     const isSelfOnSpotlight =
       ctx.playerId === targetPlayer.id && targetPlayer.id === activePlayerId;
-    if (!isAdmin && !isSelfOnSpotlight) return;
+    if (!isAdmin && !isSelfOnSpotlight) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'You can only confirm scores for your own spotlight turn.');
+      return;
+    }
 
     for (let i = 0; i < room.roundCategories.length; i++) {
       const existing = targetPlayer.scores[i];
@@ -898,7 +1025,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'scoring:finish_round') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can finish scoring this round.');
+      return;
+    }
     if (room.phase !== 'SCORING') return;
 
     finishRoundAndTransition(room);
@@ -906,7 +1036,10 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'game:reset') {
-    if (!isAdmin) return;
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can reset the game.');
+      return;
+    }
     if (room.roundTimer) {
       clearTimeout(room.roundTimer);
       room.roundTimer = null;
@@ -950,32 +1083,68 @@ async function startServer(): Promise<void> {
   const isProd = process.env.NODE_ENV === 'production';
   const server = http.createServer(app);
   const wss = new WebSocketServer({
-    server,
-    path: '/ws',
+    noServer: true,
     maxPayload: WS_MAX_PAYLOAD_BYTES,
-    verifyClient: (info, callback) => {
-      const origin = info.req.headers.origin;
-      const hostHeader = info.req.headers.host;
-      const forwardedRaw = info.req.headers['x-forwarded-host'];
-      const forwardedHostHeader = Array.isArray(forwardedRaw)
-        ? forwardedRaw[0]
-        : forwardedRaw;
+  });
 
-      const allowed = isAllowedOrigin({
-        origin,
-        hostHeader,
-        forwardedHostHeader,
-        appUrl: process.env.APP_URL,
-        allowedOrigins: process.env.ALLOWED_ORIGINS,
-        isProd,
+  server.on('upgrade', (req, socket, head) => {
+    const rawUrl = req.url ?? '/';
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    const forwardedHostRaw = req.headers['x-forwarded-host'];
+    const forwardedHostHeader = Array.isArray(forwardedHostRaw)
+      ? forwardedHostRaw[0]
+      : forwardedHostRaw;
+    const forwardedProtoRaw = req.headers['x-forwarded-proto'];
+    const forwardedProtoHeader = Array.isArray(forwardedProtoRaw)
+      ? forwardedProtoRaw[0]
+      : forwardedProtoRaw;
+    const originRaw = req.headers.origin;
+    const origin = Array.isArray(originRaw) ? originRaw[0] : originRaw;
+
+    let pathname = '/';
+    try {
+      pathname = new URL(rawUrl, `http://${hostHeader || 'localhost'}`).pathname;
+    } catch {
+      pathname = rawUrl.split('?')[0] || '/';
+    }
+
+    if (pathname !== '/ws') {
+      logWarn('ws_upgrade_rejected', {
+        reason: 'bad_path',
+        path: sanitizeLogField(pathname),
+        origin: sanitizeLogField(origin),
+        host: sanitizeLogField(hostHeader),
+        forwardedHost: sanitizeLogField(forwardedHostHeader),
       });
+      rejectUpgrade(socket, 404, 'Not Found');
+      return;
+    }
 
-      if (!allowed) {
-        callback(false, 403, 'Origin not allowed');
-        return;
-      }
-      callback(true);
-    },
+    const originCheck = evaluateOrigin({
+      origin,
+      hostHeader,
+      forwardedHostHeader,
+      forwardedProtoHeader,
+      appUrl: process.env.APP_URL,
+      allowedOrigins: process.env.ALLOWED_ORIGINS,
+      isProd,
+    });
+
+    if (!originCheck.allowed) {
+      logWarn('ws_upgrade_rejected', {
+        reason: originCheck.reason,
+        path: sanitizeLogField(pathname),
+        origin: sanitizeLogField(origin),
+        host: sanitizeLogField(hostHeader),
+        forwardedHost: sanitizeLogField(forwardedHostHeader),
+      });
+      rejectUpgrade(socket, 403, 'Origin not allowed');
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
   });
 
   wss.on('connection', (ws) => {
@@ -988,6 +1157,7 @@ async function startServer(): Promise<void> {
       rateLimitViolations: 0,
       lastRateWarnAt: 0,
     };
+    socketContexts.set(ws, ctx);
 
     ws.on('message', (data) => {
       handleMessage(ctx, String(data));
@@ -1014,6 +1184,7 @@ async function startServer(): Promise<void> {
         idleMs > SOLO_LOBBY_IDLE_TTL_MS;
 
       if (expiredEmpty || expiredSoloLobby) {
+        const playerCount = room.players.size;
         for (const ws of room.sockets.values()) {
           sendJson(ws, {
             type: 'room:error',
@@ -1024,6 +1195,12 @@ async function startServer(): Promise<void> {
         }
         clearRoomTimers(room);
         rooms.delete(code);
+        logInfo('room_expired', {
+          roomCode: code,
+          reason: expiredEmpty ? 'empty_idle' : 'solo_lobby_idle',
+          players: playerCount,
+          activeRooms: rooms.size,
+        });
       }
     }
   }, CLEANUP_INTERVAL_MS).unref();

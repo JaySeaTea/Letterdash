@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   checkSlidingWindowRateLimit,
+  evaluateOrigin,
   isAllowedOrigin,
   isPlainObject,
   isValidPlayerId,
@@ -43,14 +44,34 @@ test('isValidRoomCode and isValidPlayerId validate identifiers strictly', () => 
 });
 
 test('isAllowedOrigin enforces APP_URL, ALLOWED_ORIGINS, same-origin host, and dev localhost', () => {
-  // Missing origin allowed (non-browser clients)
+  // Missing origin allowed (non-browser clients) unless requireOrigin is set
   assert.equal(isAllowedOrigin({ isProd: true }), true);
+  assert.deepEqual(evaluateOrigin({ isProd: true, requireOrigin: true }), {
+    allowed: false,
+    reason: 'missing_origin',
+  });
+  // Explicitly blank Origin header is rejected
+  assert.deepEqual(evaluateOrigin({ origin: '   ', isProd: true }), {
+    allowed: false,
+    reason: 'missing_origin',
+  });
 
-  // Same-origin match via Host or X-Forwarded-Host
+  // Same-origin match via Host or X-Forwarded-Host (including default :443 port)
   assert.equal(
     isAllowedOrigin({
       origin: 'https://letterdash.example.com',
       hostHeader: 'letterdash.example.com',
+      isProd: true,
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://letterdash.tnjunction.net',
+      hostHeader: 'beebox:3010',
+      forwardedHostHeader: 'letterdash.tnjunction.net:443',
+      forwardedProtoHeader: 'https',
+      appUrl: 'https://letterdash.tnjunction.net',
       isProd: true,
     }),
     true
@@ -64,11 +85,31 @@ test('isAllowedOrigin enforces APP_URL, ALLOWED_ORIGINS, same-origin host, and d
     true
   );
 
-  // APP_URL match
+  // Caddy HTTPS production match via APP_URL even if host header is rewritten
+  assert.deepEqual(
+    evaluateOrigin({
+      origin: 'https://letterdash.tnjunction.net',
+      hostHeader: 'beebox:3010',
+      forwardedProtoHeader: 'https',
+      appUrl: 'https://letterdash.tnjunction.net',
+      isProd: true,
+    }),
+    { allowed: true, reason: 'allowed_app_url' }
+  );
+
+  // APP_URL match with path/query and wss:// scheme
   assert.equal(
     isAllowedOrigin({
       origin: 'https://app.letterdash.io',
       appUrl: 'https://app.letterdash.io/path?foo=bar',
+      isProd: true,
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://letterdash.tnjunction.net',
+      appUrl: 'wss://letterdash.tnjunction.net',
       isProd: true,
     }),
     true
@@ -84,20 +125,38 @@ test('isAllowedOrigin enforces APP_URL, ALLOWED_ORIGINS, same-origin host, and d
     true
   );
 
+  // Rejects http:// downgrade when proxy explicitly forwards https
+  assert.deepEqual(
+    evaluateOrigin({
+      origin: 'http://letterdash.tnjunction.net',
+      hostHeader: 'letterdash.tnjunction.net',
+      forwardedProtoHeader: 'https',
+      appUrl: 'https://letterdash.tnjunction.net',
+      isProd: true,
+    }),
+    { allowed: false, reason: 'disallowed_origin' }
+  );
+
   // Rejects unknown cross-origin in production
-  assert.equal(
-    isAllowedOrigin({
+  assert.deepEqual(
+    evaluateOrigin({
       origin: 'https://evil.example.com',
       hostHeader: 'letterdash.example.com',
       appUrl: 'https://app.letterdash.io',
       isProd: true,
     }),
-    false
+    { allowed: false, reason: 'disallowed_origin' }
   );
 
   // Rejects malformed or javascript: origins
-  assert.equal(isAllowedOrigin({ origin: 'not-a-url', isProd: false }), false);
-  assert.equal(isAllowedOrigin({ origin: 'javascript:alert(1)', isProd: false }), false);
+  assert.deepEqual(evaluateOrigin({ origin: 'not-a-url', isProd: false }), {
+    allowed: false,
+    reason: 'invalid_origin',
+  });
+  assert.deepEqual(evaluateOrigin({ origin: 'javascript:alert(1)', isProd: false }), {
+    allowed: false,
+    reason: 'invalid_origin',
+  });
 
   // Allows localhost in dev, rejects localhost cross-origin in prod
   assert.equal(
