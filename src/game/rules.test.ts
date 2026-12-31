@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { pickCategoriesWithoutRepeat } from './categories';
 import {
   analyzeAlliteration,
   buildInitialRoundScores,
@@ -9,6 +10,7 @@ import {
   extractSignificantWords,
   formatTimer,
   getCountdownBeepSlot,
+  getMsUntilNextCountdownBoundary,
   getNextScoringAction,
   getTimerAudioCue,
   normalizeAnswer,
@@ -272,24 +274,27 @@ test('getNextScoringAction advances, wraps around, and finishes round cleanly', 
   );
 });
 
-test('getCountdownBeepSlot emits 1 beep/sec for 10..6s and 2 beeps/sec for 5..0s', () => {
+test('getCountdownBeepSlot emits 1 beep/sec for 10..4s and 2 beeps/sec for 3..0s', () => {
   assert.equal(getCountdownBeepSlot(10.1), null);
   assert.equal(getCountdownBeepSlot(0), null);
   assert.equal(getCountdownBeepSlot(-1), null);
 
-  // 10..6s -> 5 distinct 1-second slots
-  const slowSlots = new Set([10.0, 9.6, 9.0, 8.2, 7.9, 7.0, 6.1, 5.5].map(getCountdownBeepSlot));
-  assert.deepEqual(slowSlots, new Set(['sec-10', 'sec-9', 'sec-8', 'sec-7', 'sec-6']));
+  // 10..4s -> 7 distinct 1-second slots
+  const slowSlots = new Set(
+    [10.0, 9.6, 9.0, 8.2, 7.9, 7.0, 6.1, 5.5, 5.0, 4.4, 4.0, 3.1].map(
+      getCountdownBeepSlot
+    )
+  );
+  assert.deepEqual(
+    slowSlots,
+    new Set(['sec-10', 'sec-9', 'sec-8', 'sec-7', 'sec-6', 'sec-5', 'sec-4'])
+  );
 
-  // 5..0s -> 10 distinct 0.5-second slots
-  const fastTimes = [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.0, 0.5];
+  // 3..0s -> 6 distinct 0.5-second slots
+  const fastTimes = [3.0, 2.5, 2.0, 1.5, 1.0, 0.5];
   const fastSlots = fastTimes.map(getCountdownBeepSlot);
-  assert.equal(new Set(fastSlots).size, 10);
+  assert.equal(new Set(fastSlots).size, 6);
   assert.deepEqual(fastSlots, [
-    'half-10',
-    'half-9',
-    'half-8',
-    'half-7',
     'half-6',
     'half-5',
     'half-4',
@@ -298,10 +303,56 @@ test('getCountdownBeepSlot emits 1 beep/sec for 10..6s and 2 beeps/sec for 5..0s
     'half-1',
   ]);
   // Mid-half-second samples land on the same slot (no double-fire)
-  assert.equal(getCountdownBeepSlot(4.9), 'half-10');
-  assert.equal(getCountdownBeepSlot(4.6), 'half-10');
-  assert.equal(getCountdownBeepSlot(4.4), 'half-9');
+  assert.equal(getCountdownBeepSlot(2.9), 'half-6');
+  assert.equal(getCountdownBeepSlot(2.6), 'half-6');
+  assert.equal(getCountdownBeepSlot(2.4), 'half-5');
   assert.equal(getCountdownBeepSlot(0.2), 'half-1');
 });
 
+test('getMsUntilNextCountdownBoundary snaps cleanly to countdown boundaries', () => {
+  assert.equal(getMsUntilNextCountdownBoundary(0), 0);
+  assert.equal(getMsUntilNextCountdownBoundary(10.08), 80);
+  assert.equal(getMsUntilNextCountdownBoundary(15), 150);
+  assert.equal(getMsUntilNextCountdownBoundary(9.4), 400);
+  assert.equal(getMsUntilNextCountdownBoundary(3.4), 400);
+  assert.equal(getMsUntilNextCountdownBoundary(2.75), 250);
+  assert.equal(getMsUntilNextCountdownBoundary(0.35), 350);
+});
 
+test('pickCategoriesWithoutRepeat exhausts pack before repeating and never duplicates within a round', () => {
+  const pack = ['P1', 'P2', 'P3', 'P4', 'P5'];
+  const deterministicRand = (() => {
+    const seq = [0.2, 0.7, 0.1, 0.9, 0.4, 0.6];
+    let i = 0;
+    return () => seq[i++ % seq.length];
+  })();
+
+  // Round 1: pick 3 from 5 unused
+  const r1 = pickCategoriesWithoutRepeat(pack, 3, new Set(), deterministicRand);
+  assert.equal(r1.picked.length, 3);
+  assert.equal(new Set(r1.picked).size, 3);
+  assert.equal(r1.didReset, false);
+  assert.equal(r1.nextUsed.size, 3);
+
+  // Round 2: pick 3 when only 2 remain unused -> takes remaining 2 first, resets, fills 1 without in-round duplicate
+  const remainingBeforeR2 = pack.filter((p) => !r1.nextUsed.has(p.toLowerCase()));
+  const r2 = pickCategoriesWithoutRepeat(pack, 3, r1.nextUsed, deterministicRand);
+  assert.equal(r2.picked.length, 3);
+  assert.equal(new Set(r2.picked).size, 3);
+  assert.equal(r2.didReset, true);
+  // Both remaining unused prompts MUST be included in Round 2 before any repeat
+  for (const mustHave of remainingBeforeR2) {
+    assert.ok(r2.picked.includes(mustHave), `Expected ${mustHave} in round 2`);
+  }
+  // Used set now tracks the 3 prompts chosen in Round 2
+  assert.equal(r2.nextUsed.size, 3);
+
+  // Round 3: remaining 2 prompts must be distinct from Round 2's 3 prompts
+  const r3 = pickCategoriesWithoutRepeat(pack, 2, r2.nextUsed, deterministicRand);
+  assert.equal(r3.didReset, false);
+  assert.equal(r3.picked.length, 2);
+  for (const p of r3.picked) {
+    assert.equal(r2.picked.includes(p), false);
+  }
+  assert.equal(r3.nextUsed.size, 5);
+});

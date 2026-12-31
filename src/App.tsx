@@ -193,9 +193,9 @@ export default function App() {
     [send]
   );
 
-  const handleAdvancePlayer = useCallback(
-    (playerIndex: number) => {
-      send({ type: 'scoring:advance_player', playerIndex });
+  const handleAdvanceCategory = useCallback(
+    (categoryIndex: number) => {
+      send({ type: 'scoring:advance_category', categoryIndex });
     },
     [send]
   );
@@ -215,13 +215,6 @@ export default function App() {
         isUnique,
         bonusPoints,
       });
-    },
-    [send]
-  );
-
-  const handleConfirmAll = useCallback(
-    (playerId: string) => {
-      send({ type: 'scoring:confirm_all', playerId });
     },
     [send]
   );
@@ -402,9 +395,8 @@ export default function App() {
           <ScoringView
             room={room}
             youId={youId}
-            onAdvancePlayer={handleAdvancePlayer}
+            onAdvanceCategory={handleAdvanceCategory}
             onSetPlayerScore={handleSetPlayerScore}
-            onConfirmAll={handleConfirmAll}
             onFinishRound={handleFinishRound}
           />
         ) : (

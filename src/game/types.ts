@@ -56,7 +56,7 @@ export interface RoundSummary {
 
 export interface ScoringState {
   playerOrder: string[];
-  currentPlayerIndex: number;
+  currentCategoryIndex: number;
 }
 
 export interface RoomSnapshot {
@@ -106,6 +106,7 @@ export type ClientMessage =
   | { type: 'answer:update'; categoryIndex: number; value: string }
   | { type: 'answer:batch'; answers: Record<number, string> }
   | { type: 'player:ready'; ready: boolean }
+  | { type: 'scoring:advance_category'; categoryIndex: number }
   | { type: 'scoring:advance_player'; playerIndex: number }
   | {
       type: 'scoring:set_player_score';

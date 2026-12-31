@@ -12,6 +12,7 @@ import {
   checkStartsWithLetter,
   formatTimer,
   getCountdownBeepSlot,
+  getMsUntilNextCountdownBoundary,
   getTimerAudioCue,
 } from '../game/rules';
 import type { RoomSnapshot } from '../game/types';
@@ -56,6 +57,7 @@ export function PlayView({
 
   const lastWholeSecRef = useRef<number | null>(null);
   const lastBeepSlotRef = useRef<string | null>(null);
+  const roundEndBuzzerRef = useRef(false);
   const oneMinutePlayedRef = useRef(false);
   const serverOffsetRef = useRef<number>(serverOffsetMs);
   const finalFlushedRef = useRef(false);
@@ -87,6 +89,7 @@ export function PlayView({
     setActiveIndex(0);
     finalFlushedRef.current = false;
     oneMinutePlayedRef.current = false;
+    roundEndBuzzerRef.current = false;
     lastWholeSecRef.current = null;
     lastBeepSlotRef.current = null;
     setShowOneMinuteNotice(false);
@@ -108,9 +111,10 @@ export function PlayView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.currentRound]);
 
-  // High-precision server-synced countdown timer with audio cues:
+  // Authoritative server-synced countdown timer locked to exact roundEndsAt boundaries:
   // - One-minute chime + speech for rounds > 90s
-  // - Same warm tick pitch at 1/sec for 10..6s, then 2/sec (every 0.5s) for 5..1s
+  // - Same warm tick pitch at 1/sec for 10..4s, then 2/sec (every 500ms) for 3..1s
+  // - Single round-end buzzer at 0s (deduplicated with ScoringView mount)
   useEffect(() => {
     let active = true;
     let timerId: number | null = null;
@@ -154,11 +158,17 @@ export function PlayView({
         onFlushAnswers(answersRef.current);
       }
 
-      // Poll tightly during the final 10s so the 0.5s cadence stays crisp
-      if (left > 0) {
-        const nextDelayMs = left <= 10.5 ? 40 : 150;
-        timerId = window.setTimeout(updateClock, nextDelayMs);
+      if (left <= 0) {
+        if (!roundEndBuzzerRef.current) {
+          roundEndBuzzerRef.current = true;
+          soundEngine.playRoundLock(room.currentRound);
+          triggerHaptic('roundEnd');
+        }
+        return;
       }
+
+      const nextDelayMs = getMsUntilNextCountdownBoundary(left);
+      timerId = window.setTimeout(updateClock, nextDelayMs);
     };
 
     updateClock();
@@ -168,7 +178,7 @@ export function PlayView({
         window.clearTimeout(timerId);
       }
     };
-  }, [room.roundEndsAt, room.settings.timeLimitSec, onFlushAnswers]);
+  }, [room.roundEndsAt, room.currentRound, room.settings.timeLimitSec, onFlushAnswers]);
 
   // Flush answers cleanly on unmount (e.g., when transitioning to SCORING)
   useEffect(() => {

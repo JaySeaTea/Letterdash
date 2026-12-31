@@ -125,10 +125,10 @@ export function LandingView({
             <div className="space-y-1.5">
               <Users className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
               <h2 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
-                Spotlight Scoring
+                Host-Led Scoring
               </h2>
               <p className="text-sm text-[#57534E] dark:text-[#A1A6B3] leading-relaxed">
-                Duplicates auto-flag while the admin advances each player to self-score.
+                Duplicates auto-flag while the host reviews each prompt with live updates for everyone.
               </p>
             </div>
           </div>
@@ -275,6 +275,9 @@ export function LandingView({
           </div>
         </div>
       </div>
+      <p className="mt-10 text-center text-[11px] font-mono-tabular text-[#78716C] dark:text-[#6B7280]">
+        Letterdash v1.1.0
+      </p>
     </main>
   );
 }

@@ -201,3 +201,92 @@ export function pickCategoriesFromPack(
   }
   return pool.slice(0, count);
 }
+
+function shuffleInPlace<T>(items: T[], randomFn: () => number): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const safeRand = Math.min(0.9999999, Math.max(0, randomFn()));
+    const j = Math.floor(safeRand * (i + 1));
+    const tmp = items[i];
+    items[i] = items[j];
+    items[j] = tmp;
+  }
+  return items;
+}
+
+function normalizeCategoryKey(category: string): string {
+  return category.trim().toLowerCase();
+}
+
+export interface PickWithoutRepeatResult {
+  picked: string[];
+  nextUsed: Set<string>;
+  didReset: boolean;
+}
+
+/**
+ * Picks up to `count` categories from a pack while exhausting all unused prompts
+ * before reshuffling and repeating. Guarantees no duplicate prompts within the same round.
+ */
+export function pickCategoriesWithoutRepeat(
+  categories: string[],
+  count: number,
+  usedKeys: ReadonlySet<string>,
+  randomFn: () => number = Math.random
+): PickWithoutRepeatResult {
+  const uniquePool: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const raw of categories) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = normalizeCategoryKey(trimmed);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    uniquePool.push(trimmed);
+  }
+
+  if (uniquePool.length === 0) {
+    return { picked: [], nextUsed: new Set(usedKeys), didReset: false };
+  }
+
+  const targetCount = Math.min(Math.max(1, Math.floor(count)), uniquePool.length);
+  const unused = uniquePool.filter((cat) => !usedKeys.has(normalizeCategoryKey(cat)));
+  shuffleInPlace(unused, randomFn);
+
+  const picked: string[] = [];
+  const pickedKeys = new Set<string>();
+  const take = (items: string[]) => {
+    for (const item of items) {
+      if (picked.length >= targetCount) break;
+      const key = normalizeCategoryKey(item);
+      if (pickedKeys.has(key)) continue;
+      picked.push(item);
+      pickedKeys.add(key);
+    }
+  };
+
+  take(unused);
+
+  let didReset = false;
+  let nextUsed: Set<string>;
+
+  if (picked.length < targetCount) {
+    // Exhausted remaining unused prompts: reset used history for this pack,
+    // reshuffle full pack excluding prompts already chosen for this round.
+    didReset = true;
+    nextUsed = new Set<string>();
+    const refillPool = uniquePool.filter(
+      (cat) => !pickedKeys.has(normalizeCategoryKey(cat))
+    );
+    shuffleInPlace(refillPool, randomFn);
+    take(refillPool);
+  } else {
+    nextUsed = new Set(usedKeys);
+  }
+
+  for (const key of pickedKeys) {
+    nextUsed.add(key);
+  }
+
+  return { picked, nextUsed, didReset };
+}
+

@@ -17,6 +17,8 @@ class SoundEngine {
   private muted: boolean = false;
   private idleTimer: number | null = null;
   private lastScheduledEndSec = 0;
+  private lastRoundLockKey: string | number | null = null;
+  private lastRoundLockAtMs = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -94,12 +96,16 @@ class SoundEngine {
     }
   }
 
-  private scheduleIdleSuspend(ctx: AudioContext, endTimeSec: number): void {
+  private scheduleIdleSuspend(
+    ctx: AudioContext,
+    endTimeSec: number,
+    holdAliveMs = 120
+  ): void {
     if (typeof window === 'undefined') return;
     this.lastScheduledEndSec = Math.max(this.lastScheduledEndSec, endTimeSec);
     const delayMs = Math.max(
       40,
-      Math.ceil((this.lastScheduledEndSec - ctx.currentTime) * 1000) + 120
+      Math.ceil((this.lastScheduledEndSec - ctx.currentTime) * 1000) + holdAliveMs
     );
     this.clearIdleTimer();
     this.idleTimer = window.setTimeout(() => {
@@ -111,7 +117,7 @@ class SoundEngine {
             // Ignore suspend failures
           });
         } else {
-          this.scheduleIdleSuspend(this.ctx, this.lastScheduledEndSec);
+          this.scheduleIdleSuspend(this.ctx, this.lastScheduledEndSec, 120);
         }
       }
     }, delayMs);
@@ -167,7 +173,8 @@ class SoundEngine {
     type: OscillatorType = 'sine',
     gainValue = 0.08,
     delaySec = 0,
-    filterHz?: number
+    filterHz?: number,
+    holdAliveMs = 120
   ): void {
     const ctx = this.getContext();
     if (!ctx) return;
@@ -209,7 +216,7 @@ class SoundEngine {
 
     osc.start(startTime);
     osc.stop(stopTime);
-    this.scheduleIdleSuspend(ctx, stopTime);
+    this.scheduleIdleSuspend(ctx, stopTime, holdAliveMs);
   }
 
   public playDieRoll(): void {
@@ -227,12 +234,13 @@ class SoundEngine {
 
   /**
    * Warm, crisp single-pitch tick for the final 10 seconds.
-   * Pitch stays identical throughout (10s -> 1s); tempo doubles in PlayView for 5s -> 1s.
+   * Keeps the AudioContext warm across consecutive ticks (~1.25s) to prevent
+   * mobile suspend/resume jitter, then suspends cleanly once the countdown ends.
    */
   public playTick(): void {
     // Low-pass filtered warm triangle fundamental + subtle octave shimmer
-    this.playTone(COUNTDOWN_TICK_HZ, 0.105, 'triangle', 0.2, 0, 1900);
-    this.playTone(COUNTDOWN_TICK_HARMONIC_HZ, 0.07, 'sine', 0.045, 0);
+    this.playTone(COUNTDOWN_TICK_HZ, 0.105, 'triangle', 0.2, 0, 1900, 1250);
+    this.playTone(COUNTDOWN_TICK_HARMONIC_HZ, 0.07, 'sine', 0.045, 0, undefined, 1250);
   }
 
   /**
@@ -257,10 +265,22 @@ class SoundEngine {
     }
   }
 
-  public playRoundLock(): void {
-    this.playTone(523.25, 0.2, 'triangle', 0.14, 0, 1800);
-    this.playTone(392.0, 0.24, 'triangle', 0.18, 0.14, 1600);
-    this.playTone(293.66, 0.36, 'triangle', 0.18, 0.28, 1400);
+  public playRoundLock(roundKey?: string | number): void {
+    const now = Date.now();
+    if (
+      roundKey !== undefined &&
+      this.lastRoundLockKey === roundKey &&
+      now - this.lastRoundLockAtMs < 5000
+    ) {
+      return;
+    }
+    if (roundKey !== undefined) {
+      this.lastRoundLockKey = roundKey;
+      this.lastRoundLockAtMs = now;
+    }
+    this.playTone(523.25, 0.2, 'triangle', 0.14, 0, 1800, 120);
+    this.playTone(392.0, 0.24, 'triangle', 0.18, 0.14, 1600, 120);
+    this.playTone(293.66, 0.36, 'triangle', 0.18, 0.28, 1400, 120);
   }
 
   public playScoreTap(): void {

@@ -368,18 +368,34 @@ export function getNextScoringAction(
 
 /**
  * Returns a unique beep slot identifier for the final 10 seconds of a round:
- * - Seconds 10 down to 6 (5 < leftSec <= 10): 1 beep per second (5 slots).
- * - Seconds 5 down to 0.001 (0 < leftSec <= 5): 2 beeps per second / every 0.5s (10 slots).
+ * - Seconds 10 down to 4 (3 < leftSec <= 10): 1 beep per second (7 slots: sec-10 .. sec-4).
+ * - Final 3 seconds (0 < leftSec <= 3): 2 beeps per second / every 500ms (6 slots: half-6 .. half-1).
  * - Outside (0, 10]: returns null.
  */
 export function getCountdownBeepSlot(leftSec: number): string | null {
   if (!Number.isFinite(leftSec) || leftSec <= 0 || leftSec > 10) {
     return null;
   }
-  if (leftSec > 5) {
+  if (leftSec > 3) {
     return `sec-${Math.ceil(leftSec)}`;
   }
   return `half-${Math.ceil(leftSec * 2)}`;
 }
 
-
+/**
+ * Returns the exact delay (in ms) until the next countdown beep boundary
+ * derived from authoritative remaining seconds so timers do not drift.
+ */
+export function getMsUntilNextCountdownBoundary(leftSec: number): number {
+  if (!Number.isFinite(leftSec) || leftSec <= 0) return 0;
+  const leftMs = Math.round(leftSec * 1000);
+  if (leftMs > 10_000) {
+    return Math.max(10, Math.min(150, leftMs - 10_000));
+  }
+  if (leftMs > 3_000) {
+    const nextSecMs = Math.max(3_000, Math.floor((leftMs - 1) / 1000) * 1000);
+    return Math.max(10, Math.min(500, leftMs - nextSecMs));
+  }
+  const nextHalfMs = Math.max(0, Math.floor((leftMs - 1) / 500) * 500);
+  return Math.max(10, Math.min(500, leftMs - nextHalfMs));
+}

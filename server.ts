@@ -7,12 +7,11 @@ import path from 'path';
 import type { Duplex } from 'stream';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { BUILTIN_PACKS, pickCategoriesFromPack } from './src/game/categories';
+import { BUILTIN_PACKS, pickCategoriesWithoutRepeat } from './src/game/categories';
 import {
   buildInitialRoundScores,
   computeCategoryTotal,
   generateRoomCode,
-  getNextScoringAction,
   rollNextLetter,
   sumRoundScore,
 } from './src/game/rules';
@@ -50,6 +49,21 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+
+function loadAppVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, 'package.json');
+    const raw = fs.readFileSync(pkgPath, 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === 'string' && parsed.version.trim()
+      ? parsed.version.trim()
+      : '1.1.0';
+  } catch {
+    return '1.1.0';
+  }
+}
+
+const APP_VERSION = loadAppVersion();
 const ADMIN_GRACE_MS = 15_000;
 const ROOM_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
 const SOLO_LOBBY_IDLE_TTL_MS = 30 * 60 * 1000;
@@ -72,6 +86,7 @@ const KNOWN_MESSAGE_TYPES = new Set<string>([
   'answer:update',
   'answer:batch',
   'player:ready',
+  'scoring:advance_category',
   'scoring:advance_player',
   'scoring:set_player_score',
   'scoring:confirm_all',
@@ -89,6 +104,7 @@ interface InternalRoom {
   rolledLetter: string | null;
   rollId: number;
   usedLetters: string[];
+  usedCategoriesByPack: Map<string, Set<string>>; // strictly server-side; never broadcast
   roundEndsAt: number | null;
   roundCategories: string[];
   players: Map<string, PlayerState>;
@@ -252,7 +268,7 @@ function toRoomSnapshot(room: InternalRoom): RoomSnapshot {
     players,
     scoringState: {
       playerOrder: [...room.scoringState.playerOrder],
-      currentPlayerIndex: room.scoringState.currentPlayerIndex,
+      currentCategoryIndex: room.scoringState.currentCategoryIndex,
     },
     roundHistory: room.roundHistory.map((r) => ({
       ...r,
@@ -329,11 +345,11 @@ function lockRoundAndEnterScoring(room: InternalRoom): void {
     player.autoScoresConfirmed = false;
   }
 
-  // Start spotlight with the first connected player (or first player overall).
+  // Start prompt-by-prompt scoring at category index 0 with fixed player join order.
   const playerOrder = ordered.map((p) => p.id);
   room.scoringState = {
     playerOrder,
-    currentPlayerIndex: 0,
+    currentCategoryIndex: 0,
   };
 
   broadcastRoom(room);
@@ -514,12 +530,13 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       rolledLetter: null,
       rollId: 0,
       usedLetters: [],
+      usedCategoriesByPack: new Map(),
       roundEndsAt: null,
       roundCategories: [],
       players: new Map(),
       playerJoinOrder: [playerId],
       sessionTokens: new Map([[playerId, sessionToken]]),
-      scoringState: { playerOrder: [], currentPlayerIndex: 0 },
+      scoringState: { playerOrder: [], currentCategoryIndex: 0 },
       roundHistory: [],
       sockets: new Map(),
       roundTimer: null,
@@ -822,7 +839,21 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     }
 
     const roundCount = Math.min(room.settings.categoryCount, room.settings.categories.length);
-    room.roundCategories = pickCategoriesFromPack(room.settings.categories, roundCount);
+    const packKey =
+      room.settings.activePackId.trim().toLowerCase() ||
+      room.settings.activePackName.trim().toLowerCase() ||
+      'default';
+    const prevUsed = room.usedCategoriesByPack.get(packKey) ?? new Set<string>();
+    const { picked, nextUsed, didReset } = pickCategoriesWithoutRepeat(
+      room.settings.categories,
+      roundCount,
+      prevUsed
+    );
+    room.usedCategoriesByPack.set(packKey, nextUsed);
+    room.roundCategories = picked;
+    if (didReset) {
+      logInfo('pack_prompts_reset', { roomCode: room.code, packId: packKey });
+    }
     room.currentRound += 1;
     if (room.currentRound > room.settings.totalRounds) {
       room.settings.totalRounds = room.currentRound;
@@ -902,20 +933,37 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     return;
   }
 
+  if (msg.type === 'scoring:advance_category') {
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can navigate scoring prompts.');
+      return;
+    }
+    if (room.phase !== 'SCORING') return;
+    if (typeof parsed.categoryIndex !== 'number' || !Number.isFinite(parsed.categoryIndex)) return;
+    const maxIdx = Math.max(0, room.roundCategories.length - 1);
+    room.scoringState.currentCategoryIndex = clampInt(parsed.categoryIndex, 0, maxIdx, 0);
+    broadcastRoom(room);
+    return;
+  }
+
   if (msg.type === 'scoring:advance_player') {
     if (!isAdmin) {
-      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can change the spotlighted player.');
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can navigate scoring prompts.');
       return;
     }
     if (room.phase !== 'SCORING') return;
     if (typeof parsed.playerIndex !== 'number' || !Number.isFinite(parsed.playerIndex)) return;
-    const maxIdx = Math.max(0, room.scoringState.playerOrder.length - 1);
-    room.scoringState.currentPlayerIndex = clampInt(parsed.playerIndex, 0, maxIdx, 0);
+    const maxIdx = Math.max(0, room.roundCategories.length - 1);
+    room.scoringState.currentCategoryIndex = clampInt(parsed.playerIndex, 0, maxIdx, 0);
     broadcastRoom(room);
     return;
   }
 
   if (msg.type === 'scoring:set_player_score' || msg.type === 'scoring:admin_override') {
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can modify scores.');
+      return;
+    }
     if (room.phase !== 'SCORING') return;
     if (typeof parsed.playerId !== 'string') return;
     if (typeof parsed.categoryIndex !== 'number' || !Number.isFinite(parsed.categoryIndex)) return;
@@ -924,19 +972,6 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
     const targetPlayer = room.players.get(parsed.playerId);
     if (!targetPlayer) return;
-
-    const activePlayerId =
-      room.scoringState.playerOrder[room.scoringState.currentPlayerIndex];
-
-    const isSelfOnSpotlight =
-      msg.type === 'scoring:set_player_score' &&
-      ctx.playerId === targetPlayer.id &&
-      targetPlayer.id === activePlayerId;
-
-    if (!isAdmin && !isSelfOnSpotlight) {
-      rejectUnauthorized(ctx, room.code, msg.type, 'You can only score your own answers during your spotlight.');
-      return;
-    }
 
     const catIdx = Math.floor(parsed.categoryIndex);
     const existing = targetPlayer.scores[catIdx];
@@ -955,7 +990,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       baseAwarded,
       bonusPoints: bonusAwarded,
       total,
-      scoredBy: msg.type === 'scoring:admin_override' ? 'admin' : 'player',
+      scoredBy: 'admin',
       confirmed: true,
     };
 
@@ -969,57 +1004,26 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'scoring:confirm_all') {
+    if (!isAdmin) {
+      rejectUnauthorized(ctx, room.code, msg.type, 'Only the host can confirm scores.');
+      return;
+    }
     if (room.phase !== 'SCORING') return;
     if (typeof parsed.playerId !== 'string') return;
     const targetPlayer = room.players.get(parsed.playerId);
     if (!targetPlayer) return;
-
-    const activePlayerId =
-      room.scoringState.playerOrder[room.scoringState.currentPlayerIndex];
-    const isSelfOnSpotlight =
-      ctx.playerId === targetPlayer.id && targetPlayer.id === activePlayerId;
-    if (!isAdmin && !isSelfOnSpotlight) {
-      rejectUnauthorized(ctx, room.code, msg.type, 'You can only confirm scores for your own spotlight turn.');
-      return;
-    }
 
     for (let i = 0; i < room.roundCategories.length; i++) {
       const existing = targetPlayer.scores[i];
       if (!existing) continue;
       if (!existing.confirmed) {
         existing.confirmed = true;
-        existing.scoredBy = isSelfOnSpotlight ? 'player' : 'admin';
+        existing.scoredBy = 'admin';
       }
     }
     targetPlayer.roundTotal = sumRoundScore(targetPlayer.scores);
     targetPlayer.scoringCompleted = true;
     targetPlayer.autoScoresConfirmed = true;
-
-    if (targetPlayer.id === activePlayerId) {
-      const completedIds = new Set<string>();
-      for (const pid of room.scoringState.playerOrder) {
-        const p = room.players.get(pid);
-        if (p?.scoringCompleted || p?.autoScoresConfirmed) {
-          completedIds.add(pid);
-        }
-      }
-
-      const nextAction = getNextScoringAction(
-        room.scoringState.playerOrder,
-        room.scoringState.currentPlayerIndex,
-        completedIds
-      );
-
-      if (nextAction.action === 'advance') {
-        room.scoringState.currentPlayerIndex = nextAction.playerIndex;
-        broadcastRoom(room);
-        return;
-      }
-
-      finishRoundAndTransition(room);
-      return;
-    }
-
     broadcastRoom(room);
     return;
   }
@@ -1048,10 +1052,11 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     room.currentRound = 0;
     room.rolledLetter = null;
     room.usedLetters = [];
+    room.usedCategoriesByPack.clear();
     room.roundEndsAt = null;
     room.roundCategories = [];
     room.roundHistory = [];
-    room.scoringState = { playerOrder: [], currentPlayerIndex: 0 };
+    room.scoringState = { playerOrder: [], currentCategoryIndex: 0 };
 
     for (const player of room.players.values()) {
       player.answers = {};
@@ -1077,6 +1082,7 @@ async function startServer(): Promise<void> {
       port: PORT,
       appUrl: process.env.APP_URL || null,
       activeRooms: rooms.size,
+      version: APP_VERSION,
     });
   });
 
