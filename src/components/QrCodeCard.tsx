@@ -131,9 +131,17 @@ export function QrCodeCard({ roomCode }: QrCodeCardProps) {
 
   return (
     <div className="bg-white dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] rounded-2xl p-6 flex flex-col items-center text-center">
-      <p className="text-sm text-[#57534E] dark:text-[#A1A6B3] font-medium">
-        Scan to join on any phone
-      </p>
+      <div className="inline-flex items-center gap-2.5">
+        <img
+          src="/favicon.svg"
+          alt=""
+          aria-hidden="true"
+          className="w-7 h-7 rounded-lg ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+        />
+        <p className="text-sm text-[#18181B] dark:text-[#F4F4F6] font-semibold">
+          Scan to join on any phone
+        </p>
+      </div>
 
       {/* Keep QR code quiet zone white in dark mode so phone cameras always scan reliably */}
       <div className="mt-4 w-52 h-52 sm:w-56 sm:h-56 bg-white border border-[#E4E0D8] dark:border-[#2E3340] rounded-xl p-2 flex items-center justify-center">

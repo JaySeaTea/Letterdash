@@ -11,6 +11,7 @@ import {
   analyzeAlliteration,
   checkStartsWithLetter,
   formatTimer,
+  getCountdownBeepSlot,
   getTimerAudioCue,
 } from '../game/rules';
 import type { RoomSnapshot } from '../game/types';
@@ -54,6 +55,7 @@ export function PlayView({
   });
 
   const lastWholeSecRef = useRef<number | null>(null);
+  const lastBeepSlotRef = useRef<string | null>(null);
   const oneMinutePlayedRef = useRef(false);
   const serverOffsetRef = useRef<number>(serverOffsetMs);
   const finalFlushedRef = useRef(false);
@@ -86,6 +88,7 @@ export function PlayView({
     finalFlushedRef.current = false;
     oneMinutePlayedRef.current = false;
     lastWholeSecRef.current = null;
+    lastBeepSlotRef.current = null;
     setShowOneMinuteNotice(false);
     try {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
@@ -105,9 +108,15 @@ export function PlayView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.currentRound]);
 
-  // High-precision server-synced countdown timer with audio cues
+  // High-precision server-synced countdown timer with audio cues:
+  // - One-minute chime + speech for rounds > 90s
+  // - Same warm tick pitch at 1/sec for 10..6s, then 2/sec (every 0.5s) for 5..1s
   useEffect(() => {
+    let active = true;
+    let timerId: number | null = null;
+
     const updateClock = () => {
+      if (!active) return;
       if (!room.roundEndsAt) {
         setRemainingSec(0);
         return;
@@ -130,22 +139,34 @@ export function PlayView({
         oneMinutePlayedRef.current = true;
         soundEngine.playOneMinuteWarning();
         setShowOneMinuteNotice(true);
-      } else if (cue === 'final-urgent') {
-        soundEngine.playTick(true);
-      } else if (cue === 'final-tick') {
-        soundEngine.playTick(false);
+      }
+
+      const beepSlot = getCountdownBeepSlot(left);
+      if (beepSlot && beepSlot !== lastBeepSlotRef.current) {
+        lastBeepSlotRef.current = beepSlot;
+        soundEngine.playTick();
+      } else if (!beepSlot && left > 10) {
+        lastBeepSlotRef.current = null;
       }
 
       if (left <= 0.4 && !finalFlushedRef.current) {
         finalFlushedRef.current = true;
         onFlushAnswers(answersRef.current);
       }
+
+      // Poll tightly during the final 10s so the 0.5s cadence stays crisp
+      if (left > 0) {
+        const nextDelayMs = left <= 10.5 ? 40 : 150;
+        timerId = window.setTimeout(updateClock, nextDelayMs);
+      }
     };
 
     updateClock();
-    const id = window.setInterval(updateClock, 150);
     return () => {
-      window.clearInterval(id);
+      active = false;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [room.roundEndsAt, room.settings.timeLimitSec, onFlushAnswers]);
 
@@ -238,14 +259,12 @@ export function PlayView({
   };
 
   const handleToggleReady = () => {
-    soundEngine.unlock();
     triggerHaptic('light');
     onFlushAnswers(answersRef.current);
     onToggleReady(!me?.readyForScoring);
   };
 
   const handleEndEarlyConfirmed = () => {
-    soundEngine.unlock();
     triggerHaptic('light');
     onFlushAnswers(answersRef.current);
     onEndRoundEarly();

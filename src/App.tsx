@@ -156,7 +156,6 @@ export default function App() {
   );
 
   const handleRollLetter = useCallback(() => {
-    soundEngine.unlock();
     triggerHaptic('light');
     send({ type: 'room:roll_letter' });
   }, [send]);
@@ -265,9 +264,15 @@ export default function App() {
             onClick={(e) => {
               if (!room) e.preventDefault();
             }}
-            className="font-display text-xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] whitespace-nowrap shrink-0"
           >
-            Letterdash
+            <img
+              src="/favicon.svg"
+              alt=""
+              aria-hidden="true"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+            />
+            <span>Letterdash</span>
           </a>
 
           {room && (
@@ -349,6 +354,12 @@ export default function App() {
           role="status"
           className="bg-[#B45309]/10 dark:bg-[#F59E0B]/15 border-b border-[#B45309]/25 dark:border-[#F59E0B]/30 px-4 py-2 text-center text-xs font-semibold text-[#B45309] dark:text-[#FBBF24] inline-flex items-center justify-center gap-2"
         >
+          <img
+            src="/favicon.svg"
+            alt=""
+            aria-hidden="true"
+            className="w-4 h-4 rounded shrink-0 opacity-90"
+          />
           <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Connection interrupted. Reconnecting to room…</span>
         </div>

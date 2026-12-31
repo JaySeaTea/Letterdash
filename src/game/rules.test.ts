@@ -8,6 +8,7 @@ import {
   computeRankings,
   extractSignificantWords,
   formatTimer,
+  getCountdownBeepSlot,
   getNextScoringAction,
   getTimerAudioCue,
   normalizeAnswer,
@@ -270,4 +271,37 @@ test('getNextScoringAction advances, wraps around, and finishes round cleanly', 
     { action: 'finish_round' }
   );
 });
+
+test('getCountdownBeepSlot emits 1 beep/sec for 10..6s and 2 beeps/sec for 5..0s', () => {
+  assert.equal(getCountdownBeepSlot(10.1), null);
+  assert.equal(getCountdownBeepSlot(0), null);
+  assert.equal(getCountdownBeepSlot(-1), null);
+
+  // 10..6s -> 5 distinct 1-second slots
+  const slowSlots = new Set([10.0, 9.6, 9.0, 8.2, 7.9, 7.0, 6.1, 5.5].map(getCountdownBeepSlot));
+  assert.deepEqual(slowSlots, new Set(['sec-10', 'sec-9', 'sec-8', 'sec-7', 'sec-6']));
+
+  // 5..0s -> 10 distinct 0.5-second slots
+  const fastTimes = [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.0, 0.5];
+  const fastSlots = fastTimes.map(getCountdownBeepSlot);
+  assert.equal(new Set(fastSlots).size, 10);
+  assert.deepEqual(fastSlots, [
+    'half-10',
+    'half-9',
+    'half-8',
+    'half-7',
+    'half-6',
+    'half-5',
+    'half-4',
+    'half-3',
+    'half-2',
+    'half-1',
+  ]);
+  // Mid-half-second samples land on the same slot (no double-fire)
+  assert.equal(getCountdownBeepSlot(4.9), 'half-10');
+  assert.equal(getCountdownBeepSlot(4.6), 'half-10');
+  assert.equal(getCountdownBeepSlot(4.4), 'half-9');
+  assert.equal(getCountdownBeepSlot(0.2), 'half-1');
+});
+
 

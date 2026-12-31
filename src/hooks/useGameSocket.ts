@@ -225,6 +225,14 @@ export function useGameSocket() {
     setError(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
+    if (url.hash) {
+      const hashStr = url.hash.replace(/^#/, '');
+      const isRoomHash =
+        /(?:^|&)room=/i.test(hashStr) || /^[A-Za-z0-9]{4}$/.test(hashStr);
+      if (isRoomHash) {
+        url.hash = '';
+      }
+    }
     window.history.replaceState({}, '', url.toString());
     // Reconnect socket cleanly so server drops membership for this room
     if (wsRef.current) {

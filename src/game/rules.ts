@@ -366,3 +366,20 @@ export function getNextScoringAction(
   return { action: 'finish_round' };
 }
 
+/**
+ * Returns a unique beep slot identifier for the final 10 seconds of a round:
+ * - Seconds 10 down to 6 (5 < leftSec <= 10): 1 beep per second (5 slots).
+ * - Seconds 5 down to 0.001 (0 < leftSec <= 5): 2 beeps per second / every 0.5s (10 slots).
+ * - Outside (0, 10]: returns null.
+ */
+export function getCountdownBeepSlot(leftSec: number): string | null {
+  if (!Number.isFinite(leftSec) || leftSec <= 0 || leftSec > 10) {
+    return null;
+  }
+  if (leftSec > 5) {
+    return `sec-${Math.ceil(leftSec)}`;
+  }
+  return `half-${Math.ceil(leftSec * 2)}`;
+}
+
+

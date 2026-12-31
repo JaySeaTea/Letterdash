@@ -75,7 +75,6 @@ export function ScoringView({
     Boolean(spotlightPlayer.autoScoresConfirmed) || allNonBlankConfirmed;
 
   const handleConfirmAllClick = () => {
-    soundEngine.unlock();
     soundEngine.playScoreTap();
     triggerHaptic('confirm');
     setConfirmedNotice(`Confirmed ${spotlightPlayer.name}’s scores`);

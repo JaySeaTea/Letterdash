@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Dices, QrCode, Users } from 'lucide-react';
 import { loadSavedPlayerName } from '../hooks/useGameSocket';
-import { soundEngine } from '../utils/audio';
 
 interface LandingViewProps {
   initialRoomCode: string;
@@ -49,7 +48,6 @@ export function LandingView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    soundEngine.unlock();
     const trimmedName = name.trim();
     if (!trimmedName) {
       setLocalError('Enter your player name to jump in.');
@@ -77,7 +75,23 @@ export function LandingView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
         {/* Left: Editorial Overview & Rules */}
         <div className="lg:col-span-7 space-y-8">
-          <div className="space-y-4">
+          <div className="space-y-5">
+            <div className="inline-flex items-center gap-3.5">
+              <img
+                src="/favicon.svg"
+                alt="Letterdash logo"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl shadow-sm ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+              />
+              <div>
+                <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] leading-none">
+                  Letterdash
+                </p>
+                <p className="text-xs sm:text-sm font-medium text-[#57534E] dark:text-[#A1A6B3] mt-1">
+                  Live Word Party Game
+                </p>
+              </div>
+            </div>
+
             <h1
               className="font-display text-5xl sm:text-6xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] leading-[1.03]"
               style={{ textWrap: 'balance' }}
