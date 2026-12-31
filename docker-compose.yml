@@ -1,0 +1,14 @@
+services:
+  letterdash:
+    build: .
+    container_name: letterdash
+    restart: unless-stopped
+    ports:
+      - "3010:3010"
+    environment:
+      - NODE_ENV=production
+      - PORT=3010
+      - APP_URL=https://letterdash.tnjunction.net
+    # Uncomment below if you add a .env file with GEMINI_API_KEY or other secrets
+    # env_file:
+    #   - .env
