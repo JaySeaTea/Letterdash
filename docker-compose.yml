@@ -3,6 +3,8 @@ services:
     build: .
     container_name: letterdash
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: 2.0
     ports:
       - "3010:3010"
     environment:
@@ -12,3 +14,9 @@ services:
     # Uncomment below if you add a .env file with GEMINI_API_KEY or other secrets
     # env_file:
     #   - .env
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/api/info"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
