@@ -3,6 +3,9 @@
 
 const MUTE_KEY = 'letterdash.muted.v1';
 
+const COUNTDOWN_TICK_PRIMARY_HZ = 784.0;
+const COUNTDOWN_TICK_HARMONIC_HZ = 1046.5;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
@@ -29,6 +32,8 @@ class SoundEngine {
       } catch {
         // Ignore speech cancel failures
       }
+    } else if (!muted) {
+      this.unlock();
     }
     if (typeof window !== 'undefined') {
       try {
@@ -37,6 +42,14 @@ class SoundEngine {
         // Ignore storage errors
       }
     }
+  }
+
+  /**
+   * Unlocks Web Audio on mobile browsers during a user gesture without emitting sound.
+   */
+  public unlock(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    this.getContext();
   }
 
   private getContext(): AudioContext | null {
@@ -51,7 +64,9 @@ class SoundEngine {
         this.ctx = new AudioCtx();
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().catch(() => {
+          // Autoplay blocked until next user gesture
+        });
       }
       return this.ctx;
     } catch {
@@ -96,22 +111,26 @@ class SoundEngine {
   }
 
   /**
-   * Noticeable, room-cutting countdown beep for the final 10 seconds.
-   * Seconds 10-6: bold layered single beep.
-   * Seconds 5-1: loud, urgent higher-pitched double-pulse beep.
+   * Noticeable countdown beep for the final 10 seconds.
+   * Seconds 10-6: base beep frequency.
+   * Seconds 5-1: exact same waveform, duration, and envelope at 2x frequency.
    */
   public playTick(urgent = false): void {
-    if (urgent) {
-      // Loud double-pulse alarm tone for the final 5 seconds
-      this.playTone(987.77, 0.1, 'square', 0.18, 0);
-      this.playTone(1318.51, 0.1, 'triangle', 0.24, 0);
-      this.playTone(1174.66, 0.11, 'square', 0.16, 0.12);
-      this.playTone(1567.98, 0.11, 'triangle', 0.22, 0.12);
-    } else {
-      // Strong clear beep for seconds 10-6
-      this.playTone(784.0, 0.12, 'triangle', 0.22, 0);
-      this.playTone(1046.5, 0.1, 'sine', 0.15, 0);
-    }
+    const freqMultiplier = urgent ? 2 : 1;
+    this.playTone(
+      COUNTDOWN_TICK_PRIMARY_HZ * freqMultiplier,
+      0.12,
+      'triangle',
+      0.22,
+      0
+    );
+    this.playTone(
+      COUNTDOWN_TICK_HARMONIC_HZ * freqMultiplier,
+      0.1,
+      'sine',
+      0.15,
+      0
+    );
   }
 
   /**

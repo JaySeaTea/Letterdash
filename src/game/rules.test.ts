@@ -8,6 +8,7 @@ import {
   computeRankings,
   extractSignificantWords,
   formatTimer,
+  getNextScoringAction,
   getTimerAudioCue,
   normalizeAnswer,
   rollNextLetter,
@@ -233,3 +234,40 @@ test('getTimerAudioCue distinguishes final-tick (10..6) and final-urgent (5..1)'
   assert.equal(getTimerAudioCue(1, 0, 120), 'none');
   assert.equal(getTimerAudioCue(5, 5, 120), 'none');
 });
+
+test('getNextScoringAction advances, wraps around, and finishes round cleanly', () => {
+  // Advances to next uncompleted player
+  assert.deepEqual(
+    getNextScoringAction(['p1', 'p2', 'p3'], 0, new Set(['p1'])),
+    { action: 'advance', playerIndex: 1 }
+  );
+
+  // Skips already-completed players in front
+  assert.deepEqual(
+    getNextScoringAction(['p1', 'p2', 'p3'], 0, new Set(['p1', 'p2'])),
+    { action: 'advance', playerIndex: 2 }
+  );
+
+  // Wraps around to earlier uncompleted player
+  assert.deepEqual(
+    getNextScoringAction(['p1', 'p2', 'p3'], 2, new Set(['p2', 'p3'])),
+    { action: 'advance', playerIndex: 0 }
+  );
+
+  // Finishes round when all players are complete
+  assert.deepEqual(
+    getNextScoringAction(['p1', 'p2'], 1, new Set(['p1', 'p2'])),
+    { action: 'finish_round' }
+  );
+
+  // Single player & empty list finish round
+  assert.deepEqual(
+    getNextScoringAction(['p1'], 0, new Set(['p1'])),
+    { action: 'finish_round' }
+  );
+  assert.deepEqual(
+    getNextScoringAction([], 0, new Set()),
+    { action: 'finish_round' }
+  );
+});
+

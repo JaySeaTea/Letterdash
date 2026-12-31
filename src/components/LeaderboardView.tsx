@@ -2,7 +2,9 @@ import { useEffect } from 'react';
 import { Award, RotateCcw, Trophy } from 'lucide-react';
 import { computeRankings } from '../game/rules';
 import type { CategoryPack, RoomSnapshot } from '../game/types';
+import { useTwoTapConfirm } from '../hooks/useTwoTapConfirm';
 import { soundEngine } from '../utils/audio';
+import { triggerHaptic } from '../utils/haptics';
 import { AdminSetupPanel } from './AdminSetupPanel';
 import { LetterDie } from './LetterDie';
 
@@ -34,6 +36,10 @@ export function LeaderboardView({
   const adminPlayer = room.players.find((p) => p.id === room.adminId);
   const rankings = computeRankings(room.players, false);
   const winners = rankings.filter((r) => r.rank === 1);
+  const resetConfirm = useTwoTapConfirm(() => {
+    triggerHaptic('light');
+    onPlayAgain();
+  }, 3500);
 
   useEffect(() => {
     if (isFinal) {
@@ -112,11 +118,18 @@ export function LeaderboardView({
             {isAdmin && (
               <button
                 type="button"
-                onClick={onPlayAgain}
-                className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  triggerHaptic('light');
+                  resetConfirm.trigger();
+                }}
+                className={`min-h-[48px] px-6 py-2.5 rounded-xl text-white text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  resetConfirm.armed
+                    ? 'bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]'
+                    : 'bg-[#1D4ED8] hover:bg-[#1E40AF] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]'
+                }`}
               >
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                <span>Play Again</span>
+                <span>{resetConfirm.armed ? 'Tap again to reset' : 'Play Again'}</span>
               </button>
             )}
             <button

@@ -10,6 +10,7 @@ import {
   buildInitialRoundScores,
   computeCategoryTotal,
   generateRoomCode,
+  getNextScoringAction,
   rollNextLetter,
   sumRoundScore,
 } from './src/game/rules';
@@ -213,6 +214,7 @@ function lockRoundAndEnterScoring(room: InternalRoom): void {
       player,
       room.roundCategories.length
     );
+    player.autoScoresConfirmed = false;
   }
 
   // Start spotlight with the first connected player (or first player overall).
@@ -221,6 +223,33 @@ function lockRoundAndEnterScoring(room: InternalRoom): void {
     playerOrder,
     currentPlayerIndex: 0,
   };
+
+  broadcastRoom(room);
+}
+
+function finishRoundAndTransition(room: InternalRoom): void {
+  const scoresByPlayer: Record<string, number> = {};
+  for (const player of getOrderedPlayers(room)) {
+    player.roundTotal = sumRoundScore(player.scores);
+    player.totalScore += player.roundTotal;
+    player.roundScores.push(player.roundTotal);
+    player.scoringCompleted = true;
+    scoresByPlayer[player.id] = player.roundTotal;
+  }
+
+  room.roundHistory.push({
+    roundNumber: room.currentRound,
+    letter: room.rolledLetter ?? '?',
+    packName: room.settings.activePackName,
+    scoresByPlayer,
+  });
+
+  if (room.currentRound >= room.settings.totalRounds) {
+    room.phase = 'FINAL_LEADERBOARD';
+  } else {
+    room.phase = 'LEADERBOARD';
+    room.rolledLetter = null;
+  }
 
   broadcastRoom(room);
 }
@@ -238,6 +267,7 @@ function createPlayer(id: string, name: string, isAdmin: boolean): PlayerState {
     totalScore: 0,
     roundScores: [],
     scoringCompleted: false,
+    autoScoresConfirmed: false,
   };
 }
 
@@ -531,6 +561,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       player.roundTotal = 0;
       player.readyForScoring = false;
       player.scoringCompleted = false;
+      player.autoScoresConfirmed = false;
     }
 
     if (room.roundTimer) clearTimeout(room.roundTimer);
@@ -666,6 +697,33 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     }
     targetPlayer.roundTotal = sumRoundScore(targetPlayer.scores);
     targetPlayer.scoringCompleted = true;
+    targetPlayer.autoScoresConfirmed = true;
+
+    if (targetPlayer.id === activePlayerId) {
+      const completedIds = new Set<string>();
+      for (const pid of room.scoringState.playerOrder) {
+        const p = room.players.get(pid);
+        if (p?.scoringCompleted || p?.autoScoresConfirmed) {
+          completedIds.add(pid);
+        }
+      }
+
+      const nextAction = getNextScoringAction(
+        room.scoringState.playerOrder,
+        room.scoringState.currentPlayerIndex,
+        completedIds
+      );
+
+      if (nextAction.action === 'advance') {
+        room.scoringState.currentPlayerIndex = nextAction.playerIndex;
+        broadcastRoom(room);
+        return;
+      }
+
+      finishRoundAndTransition(room);
+      return;
+    }
+
     broadcastRoom(room);
     return;
   }
@@ -674,30 +732,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     if (!isAdmin) return;
     if (room.phase !== 'SCORING') return;
 
-    const scoresByPlayer: Record<string, number> = {};
-    for (const player of getOrderedPlayers(room)) {
-      player.roundTotal = sumRoundScore(player.scores);
-      player.totalScore += player.roundTotal;
-      player.roundScores.push(player.roundTotal);
-      player.scoringCompleted = true;
-      scoresByPlayer[player.id] = player.roundTotal;
-    }
-
-    room.roundHistory.push({
-      roundNumber: room.currentRound,
-      letter: room.rolledLetter ?? '?',
-      packName: room.settings.activePackName,
-      scoresByPlayer,
-    });
-
-    if (room.currentRound >= room.settings.totalRounds) {
-      room.phase = 'FINAL_LEADERBOARD';
-    } else {
-      room.phase = 'LEADERBOARD';
-      room.rolledLetter = null;
-    }
-
-    broadcastRoom(room);
+    finishRoundAndTransition(room);
     return;
   }
 
@@ -724,6 +759,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       player.roundScores = [];
       player.readyForScoring = false;
       player.scoringCompleted = false;
+      player.autoScoresConfirmed = false;
     }
 
     broadcastRoom(room);

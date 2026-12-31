@@ -19,7 +19,9 @@ import {
   loadSavedPlayerName,
   useGameSocket,
 } from './hooks/useGameSocket';
+import { useTwoTapConfirm } from './hooks/useTwoTapConfirm';
 import { soundEngine } from './utils/audio';
+import { triggerHaptic } from './utils/haptics';
 
 const THEME_STORAGE_KEY = 'letterdash.theme.v1';
 
@@ -36,7 +38,14 @@ function readUrlRoomCode(): string {
   if (typeof window === 'undefined') return '';
   try {
     const params = new URLSearchParams(window.location.search);
-    const code = (params.get('room') ?? '').trim().toUpperCase();
+    let code = (params.get('room') ?? '').trim().toUpperCase();
+    if (!code && window.location.hash) {
+      const hashStr = window.location.hash.replace(/^#/, '');
+      const hashParams = new URLSearchParams(
+        hashStr.includes('=') ? hashStr : `room=${hashStr}`
+      );
+      code = (hashParams.get('room') ?? '').trim().toUpperCase();
+    }
     return /^[A-Z0-9]{4}$/.test(code) ? code : '';
   } catch {
     return '';
@@ -116,6 +125,7 @@ export default function App() {
 
   const handleCreateRoom = useCallback(
     (name: string) => {
+      soundEngine.unlock();
       send({
         type: 'room:create',
         name,
@@ -127,6 +137,7 @@ export default function App() {
 
   const handleJoinRoom = useCallback(
     (code: string, name: string) => {
+      soundEngine.unlock();
       send({
         type: 'room:join',
         code,
@@ -145,10 +156,13 @@ export default function App() {
   );
 
   const handleRollLetter = useCallback(() => {
+    soundEngine.unlock();
+    triggerHaptic('light');
     send({ type: 'room:roll_letter' });
   }, [send]);
 
   const handleStartRound = useCallback(() => {
+    soundEngine.unlock();
     send({ type: 'room:start_round' });
   }, [send]);
 
@@ -238,11 +252,14 @@ export default function App() {
     [handleUpdateSettings, room?.settings.categoryCount]
   );
 
+  const isMidGame = room?.phase === 'PLAYING' || room?.phase === 'SCORING';
+  const leaveConfirm = useTwoTapConfirm(leaveRoom, 3500);
+
   return (
     <div className="min-h-screen bg-[#F7F5F0] dark:bg-[#111318] text-[#18181B] dark:text-[#F4F4F6] flex flex-col">
-      {/* Compact single-row Top Bar (56px height) */}
-      <header className="sticky top-0 z-30 h-14 bg-[#F7F5F0]/95 dark:bg-[#111318]/95 backdrop-blur-md border-b border-[#E4E0D8] dark:border-[#2E3340]">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+      {/* Compact single-row Top Bar with iOS/Android safe-area-inset-top support */}
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-[#F7F5F0]/95 dark:bg-[#111318]/95 backdrop-blur-md border-b border-[#E4E0D8] dark:border-[#2E3340]">
+        <div className="max-w-6xl mx-auto h-12 sm:h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <a
             href="/"
             onClick={(e) => {
@@ -303,11 +320,23 @@ export default function App() {
             {room && (
               <button
                 type="button"
-                onClick={leaveRoom}
-                className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#57534E] dark:text-[#A1A6B3] hover:bg-[#EFECE6] dark:hover:bg-[#232730] hover:text-[#18181B] dark:hover:text-[#F4F4F6] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  if (isMidGame) {
+                    triggerHaptic('light');
+                    leaveConfirm.trigger();
+                  } else {
+                    leaveConfirm.reset();
+                    leaveRoom();
+                  }
+                }}
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  isMidGame && leaveConfirm.armed
+                    ? 'bg-[#B91C1C] dark:bg-[#DC2626] text-white'
+                    : 'text-[#57534E] dark:text-[#A1A6B3] hover:bg-[#EFECE6] dark:hover:bg-[#232730] hover:text-[#18181B] dark:hover:text-[#F4F4F6]'
+                }`}
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Leave</span>
+                <span>{isMidGame && leaveConfirm.armed ? 'Tap to leave' : 'Leave'}</span>
               </button>
             )}
           </div>

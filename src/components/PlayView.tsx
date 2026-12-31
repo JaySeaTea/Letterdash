@@ -14,7 +14,9 @@ import {
   getTimerAudioCue,
 } from '../game/rules';
 import type { RoomSnapshot } from '../game/types';
+import { useTwoTapConfirm } from '../hooks/useTwoTapConfirm';
 import { soundEngine } from '../utils/audio';
+import { triggerHaptic } from '../utils/haptics';
 
 interface PlayViewProps {
   room: RoomSnapshot;
@@ -77,7 +79,7 @@ export function PlayView({
     return () => window.clearTimeout(timeoutId);
   }, [showOneMinuteNotice]);
 
-  // Reset local answers & timer cue trackers when a new round starts
+  // Reset local answers, scroll viewport to top, & reset timer cues when a new round starts
   useEffect(() => {
     setLocalAnswers({ ...(me?.answers ?? {}) });
     setActiveIndex(0);
@@ -85,7 +87,21 @@ export function PlayView({
     oneMinutePlayedRef.current = false;
     lastWholeSecRef.current = null;
     setShowOneMinuteNotice(false);
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    });
     soundEngine.playRoundStart();
+    triggerHaptic('roundStart');
+    return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.currentRound]);
 
@@ -222,24 +238,30 @@ export function PlayView({
   };
 
   const handleToggleReady = () => {
+    soundEngine.unlock();
+    triggerHaptic('light');
     onFlushAnswers(answersRef.current);
     onToggleReady(!me?.readyForScoring);
   };
 
-  const handleEndEarly = () => {
+  const handleEndEarlyConfirmed = () => {
+    soundEngine.unlock();
+    triggerHaptic('light');
     onFlushAnswers(answersRef.current);
     onEndRoundEarly();
   };
 
+  const endEarlyConfirm = useTwoTapConfirm(handleEndEarlyConfirmed, 3500);
+
   return (
-    <div className="min-h-[calc(100vh-56px)] flex flex-col">
-      {/* Compact Sticky Round HUD (under 15% mobile height) */}
-      <div className="sticky top-14 z-20 bg-[#F7F5F0]/95 dark:bg-[#111318]/95 backdrop-blur-md border-b border-[#E4E0D8] dark:border-[#2E3340]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="min-h-[calc(100vh-3rem-env(safe-area-inset-top))] sm:min-h-[calc(100vh-3.5rem-env(safe-area-inset-top))] flex flex-col">
+      {/* Compact Sticky Round HUD pinned directly beneath safe-area-padded top bar */}
+      <div className="sticky top-[calc(3rem+env(safe-area-inset-top))] sm:top-[calc(3.5rem+env(safe-area-inset-top))] z-20 bg-[#F7F5F0]/95 dark:bg-[#111318]/95 backdrop-blur-md border-b border-[#E4E0D8] dark:border-[#2E3340]">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div
               data-testid="play-letter"
-              className="w-11 h-11 rounded-xl bg-[#1D4ED8] dark:bg-[#2563EB] text-white font-display text-2xl font-extrabold flex items-center justify-center shrink-0"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#1D4ED8] dark:bg-[#2563EB] text-white font-display text-2xl font-extrabold flex items-center justify-center shrink-0"
             >
               {letter}
             </div>
@@ -442,7 +464,7 @@ export function PlayView({
                     autoComplete="off"
                     autoCapitalize="words"
                     enterKeyHint={activeIndex < categories.length - 1 ? 'next' : 'done'}
-                    className="w-full min-h-[56px] px-4 rounded-xl border-2 border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none text-lg font-medium text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280]"
+                    className="w-full min-h-[56px] px-4 scroll-mt-36 rounded-xl border-2 border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none text-lg font-medium text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280]"
                   />
                   <div className="min-h-[20px]">{renderHint(activeIndex)}</div>
                 </div>
@@ -493,7 +515,7 @@ export function PlayView({
                       placeholder={`Starts with ${letter}…`}
                       autoComplete="off"
                       autoCapitalize="words"
-                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none text-base text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280]"
+                      className="w-full min-h-[46px] px-3.5 scroll-mt-36 rounded-xl border border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none text-base text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280]"
                     />
                     {renderHint(idx)}
                   </div>
@@ -532,10 +554,17 @@ export function PlayView({
                 {isAdmin && (
                   <button
                     type="button"
-                    onClick={handleEndEarly}
-                    className="min-h-[44px] px-4 py-2 rounded-xl border border-[#B91C1C]/30 dark:border-[#F87171]/35 bg-[#B91C1C]/[0.06] dark:bg-[#DC2626]/15 hover:bg-[#B91C1C]/12 dark:hover:bg-[#DC2626]/25 text-sm font-semibold text-[#B91C1C] dark:text-[#F87171] transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      endEarlyConfirm.trigger();
+                    }}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl border text-sm font-semibold transition-colors whitespace-nowrap ${
+                      endEarlyConfirm.armed
+                        ? 'bg-[#B91C1C] dark:bg-[#DC2626] border-[#B91C1C] dark:border-[#DC2626] text-white'
+                        : 'border-[#B91C1C]/30 dark:border-[#F87171]/35 bg-[#B91C1C]/[0.06] dark:bg-[#DC2626]/15 hover:bg-[#B91C1C]/12 dark:hover:bg-[#DC2626]/25 text-[#B91C1C] dark:text-[#F87171]'
+                    }`}
                   >
-                    End Round Now
+                    {endEarlyConfirm.armed ? 'Tap again to end' : 'End Round Now'}
                   </button>
                 )}
               </div>

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { RoomSnapshot } from '../game/types';
 import { soundEngine } from '../utils/audio';
+import { triggerHaptic } from '../utils/haptics';
 
 interface ScoringViewProps {
   room: RoomSnapshot;
@@ -45,11 +46,41 @@ export function ScoringView({
   const isLastPlayer = currentIdx >= order.length - 1;
   const isFinalRound = room.currentRound >= room.settings.totalRounds;
 
+  const [confirmedNotice, setConfirmedNotice] = useState<string | null>(null);
+
   useEffect(() => {
     soundEngine.playRoundLock();
+    triggerHaptic('roundEnd');
   }, [room.currentRound]);
 
+  useEffect(() => {
+    if (!confirmedNotice) return;
+    const timeoutId = window.setTimeout(() => setConfirmedNotice(null), 2600);
+    return () => window.clearTimeout(timeoutId);
+  }, [confirmedNotice]);
+
   if (!spotlightPlayer) return null;
+
+  const hasNonBlank = room.roundCategories.some((_, idx) => {
+    const score = spotlightPlayer.scores[idx];
+    return Boolean(score && !score.isBlank);
+  });
+  const allNonBlankConfirmed =
+    hasNonBlank &&
+    room.roundCategories.every((_, idx) => {
+      const score = spotlightPlayer.scores[idx];
+      return !score || score.isBlank || score.confirmed;
+    });
+  const isConfirmedAll =
+    Boolean(spotlightPlayer.autoScoresConfirmed) || allNonBlankConfirmed;
+
+  const handleConfirmAllClick = () => {
+    soundEngine.unlock();
+    soundEngine.playScoreTap();
+    triggerHaptic('confirm');
+    setConfirmedNotice(`Confirmed ${spotlightPlayer.name}’s scores`);
+    onConfirmAll(spotlightPlayer.id);
+  };
 
   const handleToggleUnique = (catIdx: number, nextUnique: boolean) => {
     const score = spotlightPlayer.scores[catIdx];
@@ -152,16 +183,35 @@ export function ScoringView({
 
         {/* Quick Confirm & Admin Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             {canEdit && (
               <button
                 type="button"
-                onClick={() => onConfirmAll(spotlightPlayer.id)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] dark:bg-[#059669] dark:hover:bg-[#047857] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                onClick={handleConfirmAllClick}
+                aria-pressed={isConfirmedAll}
+                data-testid="confirm-all-scores"
+                className={`min-h-[44px] px-4 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  isConfirmedAll
+                    ? 'bg-[#047857] hover:bg-[#065F46] dark:bg-[#059669] dark:hover:bg-[#047857] border-[#047857] dark:border-[#059669] text-white'
+                    : 'bg-white dark:bg-[#232730] hover:bg-[#F7F5F0] dark:hover:bg-[#2B303B] border-[#E4E0D8] dark:border-[#2E3340] text-[#18181B] dark:text-[#F4F4F6]'
+                }`}
               >
-                <Check className="w-4 h-4" aria-hidden="true" />
-                <span>Confirm All Auto-Scores</span>
+                {isConfirmedAll && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span>
+                  {isConfirmedAll
+                    ? 'All Auto-Scores Confirmed'
+                    : 'Confirm All Auto-Scores'}
+                </span>
               </button>
+            )}
+            {confirmedNotice && (
+              <span
+                role="status"
+                className="text-xs font-semibold text-[#047857] dark:text-[#34D399] inline-flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{confirmedNotice}</span>
+              </span>
             )}
           </div>
 

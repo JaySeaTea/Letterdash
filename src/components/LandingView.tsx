@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Dices, QrCode, Users } from 'lucide-react';
 import { loadSavedPlayerName } from '../hooks/useGameSocket';
+import { soundEngine } from '../utils/audio';
 
 interface LandingViewProps {
   initialRoomCode: string;
@@ -23,11 +24,32 @@ export function LandingView({
   const [name, setName] = useState<string>(() => loadSavedPlayerName());
   const [roomCode, setRoomCode] = useState<string>(initialRoomCode.toUpperCase());
   const [localError, setLocalError] = useState<string | null>(null);
+  const joinCardRef = useRef<HTMLDivElement | null>(null);
+  const didInitialScrollRef = useRef(false);
 
   const activeError = localError || error;
 
+  // On deep-link arrival (?room=CODE / #room=CODE), scroll once directly to
+  // the "Join with Code" card so mobile players land on code entry immediately.
+  useEffect(() => {
+    if (!initialRoomCode || didInitialScrollRef.current) return;
+    didInitialScrollRef.current = true;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timerId = window.setTimeout(() => {
+      joinCardRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    }, 60);
+    return () => window.clearTimeout(timerId);
+  }, [initialRoomCode]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    soundEngine.unlock();
     const trimmedName = name.trim();
     if (!trimmedName) {
       setLocalError('Enter your player name to jump in.');
@@ -117,7 +139,7 @@ export function LandingView({
         </div>
 
         {/* Right: Host / Join Card */}
-        <div className="lg:col-span-5">
+        <div ref={joinCardRef} className="lg:col-span-5 scroll-mt-20">
           <div className="bg-white dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] rounded-2xl p-6 sm:p-7 space-y-6">
             {/* Segmented Mode Control */}
             <div

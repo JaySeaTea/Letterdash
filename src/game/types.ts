@@ -44,6 +44,7 @@ export interface PlayerState {
   totalScore: number;
   roundScores: number[];
   scoringCompleted: boolean;
+  autoScoresConfirmed?: boolean;
 }
 
 export interface RoundSummary {

@@ -329,3 +329,40 @@ export function getTimerAudioCue(
 
   return 'none';
 }
+
+export type ScoringProgressionAction =
+  | { action: 'advance'; playerIndex: number }
+  | { action: 'finish_round' };
+
+/**
+ * Determines where the scoring spotlight should move after a player's scores
+ * are confirmed: prefers the next uncompleted player after currentPlayerIndex,
+ * wraps to check earlier uncompleted players, and finishes the round once all
+ * players in scoring order are complete.
+ */
+export function getNextScoringAction(
+  playerOrder: string[],
+  currentPlayerIndex: number,
+  completedPlayerIds: ReadonlySet<string>
+): ScoringProgressionAction {
+  if (playerOrder.length === 0) {
+    return { action: 'finish_round' };
+  }
+
+  const startIdx = Math.max(0, Math.min(playerOrder.length - 1, currentPlayerIndex));
+
+  for (let i = startIdx + 1; i < playerOrder.length; i++) {
+    if (!completedPlayerIds.has(playerOrder[i])) {
+      return { action: 'advance', playerIndex: i };
+    }
+  }
+
+  for (let i = 0; i < startIdx; i++) {
+    if (!completedPlayerIds.has(playerOrder[i])) {
+      return { action: 'advance', playerIndex: i };
+    }
+  }
+
+  return { action: 'finish_round' };
+}
+
