@@ -16,6 +16,7 @@ import type { CategoryPack, RoomSnapshot } from './game/types';
 import {
   getOrCreatePlayerId,
   loadLastRoomCode,
+  loadRoomSessionToken,
   loadSavedPlayerName,
   useGameSocket,
 } from './hooks/useGameSocket';
@@ -99,11 +100,13 @@ export default function App() {
     const lastRoom = loadLastRoomCode();
     if (initialRoomCode && savedName && lastRoom === initialRoomCode) {
       autoRejoinedRef.current = true;
+      const sessionToken = loadRoomSessionToken(initialRoomCode);
       send({
         type: 'room:join',
         code: initialRoomCode,
         name: savedName,
         playerId: getOrCreatePlayerId(),
+        ...(sessionToken ? { sessionToken } : {}),
       });
     }
   }, [initialRoomCode, room, send, status]);

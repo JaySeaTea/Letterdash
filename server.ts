@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
@@ -14,6 +15,22 @@ import {
   rollNextLetter,
   sumRoundScore,
 } from './src/game/rules';
+import {
+  MAX_ANSWER_LEN,
+  MAX_CATEGORIES_PER_PACK,
+  MAX_CATEGORY_NAME_LEN,
+  MAX_PACK_ID_LEN,
+  MAX_PACK_NAME_LEN,
+  MAX_PLAYER_NAME_LEN,
+  RATE_LIMIT_MAX_MSGS,
+  RATE_LIMIT_WINDOW_MS,
+  checkSlidingWindowRateLimit,
+  isAllowedOrigin,
+  isPlainObject,
+  isValidPlayerId,
+  isValidRoomCode,
+  sanitizeText,
+} from './src/game/security';
 import type {
   ClientMessage,
   GamePhase,
@@ -34,6 +51,33 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const ADMIN_GRACE_MS = 15_000;
 const ROOM_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
+const SOLO_LOBBY_IDLE_TTL_MS = 30 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const WS_MAX_PAYLOAD_BYTES = 16 * 1024;
+const MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 50);
+const MAX_PLAYERS_PER_ROOM = Math.max(1, Number(process.env.MAX_PLAYERS_PER_ROOM) || 24);
+const MAX_RATE_LIMIT_VIOLATIONS = 15;
+const CAPACITY_ERROR_MESSAGE =
+  'The Letterdash server is at capacity. Please try again later.';
+
+const KNOWN_MESSAGE_TYPES = new Set<string>([
+  'ping',
+  'room:create',
+  'room:join',
+  'room:update_settings',
+  'room:roll_letter',
+  'room:start_round',
+  'room:end_round_early',
+  'answer:update',
+  'answer:batch',
+  'player:ready',
+  'scoring:advance_player',
+  'scoring:set_player_score',
+  'scoring:confirm_all',
+  'scoring:admin_override',
+  'scoring:finish_round',
+  'game:reset',
+]);
 
 interface InternalRoom {
   code: string;
@@ -48,6 +92,7 @@ interface InternalRoom {
   roundCategories: string[];
   players: Map<string, PlayerState>;
   playerJoinOrder: string[];
+  sessionTokens: Map<string, string>; // strictly server-side; never broadcast
   scoringState: ScoringState;
   roundHistory: RoundSummary[];
   sockets: Map<string, WebSocket>;
@@ -60,10 +105,26 @@ interface ClientContext {
   ws: WebSocket;
   roomCode: string | null;
   playerId: string | null;
+  sessionToken: string | null;
+  msgTimestamps: number[];
+  rateLimitViolations: number;
+  lastRateWarnAt: number;
 }
 
 const rooms = new Map<string, InternalRoom>();
 const defaultPack = BUILTIN_PACKS[0];
+
+function generateSessionToken(): string {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+function tokensMatch(expected: string | undefined, supplied: unknown): boolean {
+  if (!expected || typeof supplied !== 'string' || !supplied) return false;
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const suppliedBuf = Buffer.from(supplied, 'utf8');
+  if (expectedBuf.length !== suppliedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, suppliedBuf);
+}
 
 function createDefaultSettings(): RoomSettings {
   return {
@@ -84,11 +145,6 @@ function createUniqueRoomCode(): string {
     if (!rooms.has(code)) return code;
   }
   return `${generateRoomCode()}${Math.floor(Math.random() * 10)}`.slice(0, 4);
-}
-
-function sanitizeName(raw: string): string {
-  const trimmed = String(raw ?? '').trim().replace(/\s+/g, ' ');
-  return trimmed.slice(0, 24);
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -277,6 +333,7 @@ function detachClientFromRoom(ctx: ClientContext): void {
   if (!room) {
     ctx.roomCode = null;
     ctx.playerId = null;
+    ctx.sessionToken = null;
     return;
   }
 
@@ -308,16 +365,49 @@ function detachClientFromRoom(ctx: ClientContext): void {
 
   ctx.roomCode = null;
   ctx.playerId = null;
+  ctx.sessionToken = null;
 }
 
 function handleMessage(ctx: ClientContext, raw: string): void {
-  let msg: ClientMessage;
+  const now = Date.now();
+  if (
+    !checkSlidingWindowRateLimit(
+      ctx.msgTimestamps,
+      now,
+      RATE_LIMIT_MAX_MSGS,
+      RATE_LIMIT_WINDOW_MS
+    )
+  ) {
+    ctx.rateLimitViolations += 1;
+    if (ctx.rateLimitViolations >= MAX_RATE_LIMIT_VIOLATIONS) {
+      ctx.ws.close(1008, 'Rate limit exceeded');
+      return;
+    }
+    if (now - ctx.lastRateWarnAt > 1000) {
+      ctx.lastRateWarnAt = now;
+      sendJson(ctx.ws, {
+        type: 'room:error',
+        code: 'RATE_LIMITED',
+        message: 'Too many messages sent too quickly. Please slow down.',
+      });
+    }
+    return;
+  }
+
+  let parsed: unknown;
   try {
-    msg = JSON.parse(raw) as ClientMessage;
+    parsed = JSON.parse(raw);
   } catch {
     sendJson(ctx.ws, { type: 'room:error', message: 'Invalid message payload.' });
     return;
   }
+
+  if (!isPlainObject(parsed) || typeof parsed.type !== 'string' || !KNOWN_MESSAGE_TYPES.has(parsed.type)) {
+    sendJson(ctx.ws, { type: 'room:error', message: 'Unsupported message format.' });
+    return;
+  }
+
+  const msg = parsed as unknown as ClientMessage;
 
   if (msg.type === 'ping') {
     sendJson(ctx.ws, { type: 'pong', serverNow: Date.now() });
@@ -325,20 +415,29 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   }
 
   if (msg.type === 'room:create') {
-    const name = sanitizeName(msg.name);
-    const playerId = String(msg.playerId ?? '').trim();
-    if (!name) {
-      sendJson(ctx.ws, { type: 'room:error', message: 'Please enter your name.' });
+    if (rooms.size >= MAX_ROOMS) {
+      sendJson(ctx.ws, {
+        type: 'room:error',
+        code: 'SERVER_FULL',
+        message: CAPACITY_ERROR_MESSAGE,
+      });
       return;
     }
-    if (!playerId) {
-      sendJson(ctx.ws, { type: 'room:error', message: 'Missing player identifier.' });
+    if (typeof parsed.name !== 'string' || !isValidPlayerId(parsed.playerId)) {
+      sendJson(ctx.ws, { type: 'room:error', message: 'Invalid player details.' });
+      return;
+    }
+    const name = sanitizeText(parsed.name, MAX_PLAYER_NAME_LEN);
+    const playerId = parsed.playerId.trim();
+    if (!name) {
+      sendJson(ctx.ws, { type: 'room:error', message: 'Please enter your name.' });
       return;
     }
 
     detachClientFromRoom(ctx);
 
     const code = createUniqueRoomCode();
+    const sessionToken = generateSessionToken();
     const room: InternalRoom = {
       code,
       phase: 'LOBBY',
@@ -352,6 +451,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       roundCategories: [],
       players: new Map(),
       playerJoinOrder: [playerId],
+      sessionTokens: new Map([[playerId, sessionToken]]),
       scoringState: { playerOrder: [], currentPlayerIndex: 0 },
       roundHistory: [],
       sockets: new Map(),
@@ -367,20 +467,34 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
     ctx.roomCode = code;
     ctx.playerId = playerId;
+    ctx.sessionToken = sessionToken;
 
+    sendJson(ctx.ws, {
+      type: 'session:token',
+      code,
+      playerId,
+      sessionToken,
+    });
     broadcastRoom(room);
     return;
   }
 
   if (msg.type === 'room:join') {
-    const code = String(msg.code ?? '').trim().toUpperCase();
-    const name = sanitizeName(msg.name);
-    const playerId = String(msg.playerId ?? '').trim();
-
-    if (!code || code.length !== 4) {
-      sendJson(ctx.ws, { type: 'room:error', message: 'Enter a 4-character room code.' });
+    if (
+      !isValidRoomCode(parsed.code) ||
+      typeof parsed.name !== 'string' ||
+      !isValidPlayerId(parsed.playerId)
+    ) {
+      sendJson(ctx.ws, { type: 'room:error', message: 'Enter a valid 4-character room code and name.' });
       return;
     }
+
+    const code = parsed.code.trim().toUpperCase();
+    const name = sanitizeText(parsed.name, MAX_PLAYER_NAME_LEN);
+    const playerId = parsed.playerId.trim();
+    const suppliedToken =
+      typeof parsed.sessionToken === 'string' ? parsed.sessionToken : undefined;
+
     if (!name) {
       sendJson(ctx.ws, { type: 'room:error', message: 'Please enter your name.' });
       return;
@@ -396,12 +510,23 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       return;
     }
 
-    if (ctx.roomCode && ctx.roomCode !== code) {
-      detachClientFromRoom(ctx);
-    }
-
     const existing = room.players.get(playerId);
+    let activeToken: string;
+
     if (existing) {
+      const expectedToken = room.sessionTokens.get(playerId);
+      if (!tokensMatch(expectedToken, suppliedToken)) {
+        sendJson(ctx.ws, {
+          type: 'room:error',
+          code: 'SESSION_INVALID',
+          message: 'Your session could not be verified for this seat. Please rejoin with a new session.',
+        });
+        return;
+      }
+      if (ctx.roomCode && ctx.roomCode !== code) {
+        detachClientFromRoom(ctx);
+      }
+      activeToken = expectedToken!;
       existing.name = name;
       existing.connected = true;
       if (room.adminId === playerId && room.adminTransferTimer) {
@@ -409,6 +534,20 @@ function handleMessage(ctx: ClientContext, raw: string): void {
         room.adminTransferTimer = null;
       }
     } else {
+      if (room.players.size >= MAX_PLAYERS_PER_ROOM) {
+        sendJson(ctx.ws, {
+          type: 'room:error',
+          code: 'ROOM_FULL',
+          message: CAPACITY_ERROR_MESSAGE,
+        });
+        return;
+      }
+      if (ctx.roomCode && ctx.roomCode !== code) {
+        detachClientFromRoom(ctx);
+      }
+      activeToken = generateSessionToken();
+      room.sessionTokens.set(playerId, activeToken);
+
       const noConnectedAdmin =
         !room.players.get(room.adminId)?.connected &&
         getOrderedPlayers(room).every((p) => !p.connected);
@@ -433,13 +572,20 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     room.sockets.set(playerId, ctx.ws);
     ctx.roomCode = code;
     ctx.playerId = playerId;
+    ctx.sessionToken = activeToken;
 
+    sendJson(ctx.ws, {
+      type: 'session:token',
+      code,
+      playerId,
+      sessionToken: activeToken,
+    });
     broadcastRoom(room);
     return;
   }
 
-  // All remaining messages require being inside a room
-  if (!ctx.roomCode || !ctx.playerId) {
+  // All remaining messages require an authenticated session strictly bound to ctx.roomCode & ctx.playerId
+  if (!ctx.roomCode || !ctx.playerId || !ctx.sessionToken) {
     sendJson(ctx.ws, { type: 'room:error', message: 'Join a room first.' });
     return;
   }
@@ -454,6 +600,15 @@ function handleMessage(ctx: ClientContext, raw: string): void {
     return;
   }
 
+  if (!tokensMatch(room.sessionTokens.get(ctx.playerId), ctx.sessionToken)) {
+    sendJson(ctx.ws, {
+      type: 'room:error',
+      code: 'SESSION_INVALID',
+      message: 'Session verification failed. Please rejoin the room.',
+    });
+    return;
+  }
+
   const sender = room.players.get(ctx.playerId);
   if (!sender) return;
   const isAdmin = room.adminId === ctx.playerId;
@@ -461,8 +616,9 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   if (msg.type === 'room:update_settings') {
     if (!isAdmin) return;
     if (room.phase !== 'LOBBY' && room.phase !== 'LEADERBOARD') return;
+    if (!isPlainObject(parsed.settings)) return;
 
-    const incoming = msg.settings;
+    const incoming = parsed.settings;
     const next: RoomSettings = { ...room.settings };
 
     if (incoming.timeLimitSec !== undefined) {
@@ -477,7 +633,7 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       );
     }
     if (incoming.categoryCount !== undefined) {
-      next.categoryCount = clampInt(incoming.categoryCount, 1, 24, next.categoryCount);
+      next.categoryCount = clampInt(incoming.categoryCount, 1, MAX_CATEGORIES_PER_PACK, next.categoryCount);
     }
     if (typeof incoming.includeAllLetters === 'boolean') {
       next.includeAllLetters = incoming.includeAllLetters;
@@ -486,14 +642,18 @@ function handleMessage(ctx: ClientContext, raw: string): void {
       next.avoidRepeatLetters = incoming.avoidRepeatLetters;
     }
     if (typeof incoming.activePackId === 'string') {
-      next.activePackId = incoming.activePackId;
+      const cleanedId = sanitizeText(incoming.activePackId, MAX_PACK_ID_LEN);
+      if (cleanedId) next.activePackId = cleanedId;
     }
-    if (typeof incoming.activePackName === 'string' && incoming.activePackName.trim()) {
-      next.activePackName = incoming.activePackName.trim().slice(0, 48);
+    if (typeof incoming.activePackName === 'string') {
+      const cleanedName = sanitizeText(incoming.activePackName, MAX_PACK_NAME_LEN);
+      if (cleanedName) next.activePackName = cleanedName;
     }
     if (Array.isArray(incoming.categories)) {
       const cleaned = incoming.categories
-        .map((c) => String(c).trim().slice(0, 90))
+        .slice(0, MAX_CATEGORIES_PER_PACK)
+        .filter((c): c is string => typeof c === 'string')
+        .map((c) => sanitizeText(c, MAX_CATEGORY_NAME_LEN))
         .filter(Boolean);
       if (cleaned.length > 0) {
         next.categories = cleaned;
@@ -575,9 +735,11 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
   if (msg.type === 'answer:update') {
     if (room.phase !== 'PLAYING') return;
-    const idx = Math.floor(Number(msg.categoryIndex));
+    if (typeof parsed.categoryIndex !== 'number' || !Number.isFinite(parsed.categoryIndex)) return;
+    if (typeof parsed.value !== 'string') return;
+    const idx = Math.floor(parsed.categoryIndex);
     if (idx < 0 || idx >= room.roundCategories.length) return;
-    sender.answers[idx] = String(msg.value ?? '').slice(0, 120);
+    sender.answers[idx] = sanitizeText(parsed.value, MAX_ANSWER_LEN);
     // Keep server quiet on every keystroke; clients update locally and only need periodic/end sync
     room.lastActivityAt = Date.now();
     return;
@@ -585,10 +747,12 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
   if (msg.type === 'answer:batch') {
     if (room.phase !== 'PLAYING') return;
-    for (const [key, value] of Object.entries(msg.answers ?? {})) {
+    if (!isPlainObject(parsed.answers)) return;
+    for (const [key, value] of Object.entries(parsed.answers)) {
+      if (typeof value !== 'string') continue;
       const idx = Math.floor(Number(key));
-      if (idx >= 0 && idx < room.roundCategories.length) {
-        sender.answers[idx] = String(value ?? '').slice(0, 120);
+      if (Number.isInteger(idx) && idx >= 0 && idx < room.roundCategories.length) {
+        sender.answers[idx] = sanitizeText(value, MAX_ANSWER_LEN);
       }
     }
     room.lastActivityAt = Date.now();
@@ -597,7 +761,8 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
   if (msg.type === 'player:ready') {
     if (room.phase !== 'PLAYING') return;
-    sender.readyForScoring = Boolean(msg.ready);
+    if (typeof parsed.ready !== 'boolean') return;
+    sender.readyForScoring = parsed.ready;
 
     const connectedPlayers = getOrderedPlayers(room).filter((p) => p.connected);
     if (
@@ -622,15 +787,21 @@ function handleMessage(ctx: ClientContext, raw: string): void {
   if (msg.type === 'scoring:advance_player') {
     if (!isAdmin) return;
     if (room.phase !== 'SCORING') return;
+    if (typeof parsed.playerIndex !== 'number' || !Number.isFinite(parsed.playerIndex)) return;
     const maxIdx = Math.max(0, room.scoringState.playerOrder.length - 1);
-    room.scoringState.currentPlayerIndex = clampInt(msg.playerIndex, 0, maxIdx, 0);
+    room.scoringState.currentPlayerIndex = clampInt(parsed.playerIndex, 0, maxIdx, 0);
     broadcastRoom(room);
     return;
   }
 
   if (msg.type === 'scoring:set_player_score' || msg.type === 'scoring:admin_override') {
     if (room.phase !== 'SCORING') return;
-    const targetPlayer = room.players.get(msg.playerId);
+    if (typeof parsed.playerId !== 'string') return;
+    if (typeof parsed.categoryIndex !== 'number' || !Number.isFinite(parsed.categoryIndex)) return;
+    if (typeof parsed.isUnique !== 'boolean') return;
+    if (typeof parsed.bonusPoints !== 'number' || !Number.isFinite(parsed.bonusPoints)) return;
+
+    const targetPlayer = room.players.get(parsed.playerId);
     if (!targetPlayer) return;
 
     const activePlayerId =
@@ -643,15 +814,12 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
     if (!isAdmin && !isSelfOnSpotlight) return;
 
-    const catIdx = Math.floor(Number(msg.categoryIndex));
+    const catIdx = Math.floor(parsed.categoryIndex);
     const existing = targetPlayer.scores[catIdx];
     if (!existing) return;
 
-    const isUnique = Boolean(msg.isUnique);
-    const bonusPoints = Math.max(
-      0,
-      Math.floor(Number.isFinite(Number(msg.bonusPoints)) ? Number(msg.bonusPoints) : 0)
-    );
+    const isUnique = parsed.isUnique;
+    const bonusPoints = Math.max(0, Math.min(50, Math.floor(parsed.bonusPoints)));
     const { baseAwarded, bonusAwarded, total } = computeCategoryTotal(
       isUnique,
       bonusPoints
@@ -678,7 +846,8 @@ function handleMessage(ctx: ClientContext, raw: string): void {
 
   if (msg.type === 'scoring:confirm_all') {
     if (room.phase !== 'SCORING') return;
-    const targetPlayer = room.players.get(msg.playerId);
+    if (typeof parsed.playerId !== 'string') return;
+    const targetPlayer = room.players.get(parsed.playerId);
     if (!targetPlayer) return;
 
     const activePlayerId =
@@ -778,14 +947,46 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const isProd = process.env.NODE_ENV === 'production';
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: WS_MAX_PAYLOAD_BYTES,
+    verifyClient: (info, callback) => {
+      const origin = info.req.headers.origin;
+      const hostHeader = info.req.headers.host;
+      const forwardedRaw = info.req.headers['x-forwarded-host'];
+      const forwardedHostHeader = Array.isArray(forwardedRaw)
+        ? forwardedRaw[0]
+        : forwardedRaw;
+
+      const allowed = isAllowedOrigin({
+        origin,
+        hostHeader,
+        forwardedHostHeader,
+        appUrl: process.env.APP_URL,
+        allowedOrigins: process.env.ALLOWED_ORIGINS,
+        isProd,
+      });
+
+      if (!allowed) {
+        callback(false, 403, 'Origin not allowed');
+        return;
+      }
+      callback(true);
+    },
+  });
 
   wss.on('connection', (ws) => {
     const ctx: ClientContext = {
       ws,
       roomCode: null,
       playerId: null,
+      sessionToken: null,
+      msgTimestamps: [],
+      rateLimitViolations: 0,
+      lastRateWarnAt: 0,
     };
 
     ws.on('message', (data) => {
@@ -801,18 +1002,31 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Periodic cleanup of stale empty rooms
+  // Periodic cleanup: 4h idle empty rooms + 30m idle single-player lobbies
   setInterval(() => {
     const now = Date.now();
     for (const [code, room] of rooms.entries()) {
-      if (room.sockets.size === 0 && now - room.lastActivityAt > ROOM_IDLE_TTL_MS) {
+      const idleMs = now - room.lastActivityAt;
+      const expiredEmpty = room.sockets.size === 0 && idleMs > ROOM_IDLE_TTL_MS;
+      const expiredSoloLobby =
+        room.phase === 'LOBBY' &&
+        room.players.size <= 1 &&
+        idleMs > SOLO_LOBBY_IDLE_TTL_MS;
+
+      if (expiredEmpty || expiredSoloLobby) {
+        for (const ws of room.sockets.values()) {
+          sendJson(ws, {
+            type: 'room:error',
+            code: 'ROOM_NOT_FOUND',
+            message: 'This lobby expired after being idle.',
+          });
+          ws.close(1000, 'Room expired');
+        }
         clearRoomTimers(room);
         rooms.delete(code);
       }
     }
-  }, 15 * 60 * 1000).unref();
-
-  const isProd = process.env.NODE_ENV === 'production';
+  }, CLEANUP_INTERVAL_MS).unref();
   const distDir = path.resolve(__dirname, 'dist');
 
   if (!isProd) {

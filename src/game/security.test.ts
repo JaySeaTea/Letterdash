@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  checkSlidingWindowRateLimit,
+  isAllowedOrigin,
+  isPlainObject,
+  isValidPlayerId,
+  isValidRoomCode,
+  sanitizeText,
+} from './security';
+
+test('sanitizeText strips control characters, collapses spaces, trims, and enforces max length', () => {
+  assert.equal(sanitizeText('  Alice\u0000\u0007  Smith\n\t', 24), 'Alice Smith');
+  assert.equal(sanitizeText('A'.repeat(200), 120).length, 120);
+  assert.equal(sanitizeText('B'.repeat(100), 24).length, 24);
+  assert.equal(sanitizeText(null, 24), '');
+  assert.equal(sanitizeText(undefined, 24), '');
+  assert.equal(sanitizeText(12345, 24), '12345');
+  assert.equal(sanitizeText('Cat\u001F\u007Fegory', 90), 'Cat egory');
+});
+
+test('isPlainObject rejects primitives, null, and arrays', () => {
+  assert.equal(isPlainObject({ type: 'ping' }), true);
+  assert.equal(isPlainObject(null), false);
+  assert.equal(isPlainObject(undefined), false);
+  assert.equal(isPlainObject([]), false);
+  assert.equal(isPlainObject('{"type":"ping"}'), false);
+  assert.equal(isPlainObject(42), false);
+});
+
+test('isValidRoomCode and isValidPlayerId validate identifiers strictly', () => {
+  assert.equal(isValidRoomCode('K7MP'), true);
+  assert.equal(isValidRoomCode('ab12'), true);
+  assert.equal(isValidRoomCode('K7M'), false);
+  assert.equal(isValidRoomCode('K7MPX'), false);
+  assert.equal(isValidRoomCode('K7-P'), false);
+
+  assert.equal(isValidPlayerId('p_123456'), true);
+  assert.equal(isValidPlayerId('550e8400-e29b-41d4-a716-446655440000'), true);
+  assert.equal(isValidPlayerId('short'), false);
+  assert.equal(isValidPlayerId('bad id with spaces'), false);
+  assert.equal(isValidPlayerId('x'.repeat(81)), false);
+});
+
+test('isAllowedOrigin enforces APP_URL, ALLOWED_ORIGINS, same-origin host, and dev localhost', () => {
+  // Missing origin allowed (non-browser clients)
+  assert.equal(isAllowedOrigin({ isProd: true }), true);
+
+  // Same-origin match via Host or X-Forwarded-Host
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://letterdash.example.com',
+      hostHeader: 'letterdash.example.com',
+      isProd: true,
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://play.example.com',
+      forwardedHostHeader: 'play.example.com, internal.local',
+      isProd: true,
+    }),
+    true
+  );
+
+  // APP_URL match
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://app.letterdash.io',
+      appUrl: 'https://app.letterdash.io/path?foo=bar',
+      isProd: true,
+    }),
+    true
+  );
+
+  // ALLOWED_ORIGINS match
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://friends.example.org',
+      allowedOrigins: 'https://one.example.org, https://friends.example.org',
+      isProd: true,
+    }),
+    true
+  );
+
+  // Rejects unknown cross-origin in production
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'https://evil.example.com',
+      hostHeader: 'letterdash.example.com',
+      appUrl: 'https://app.letterdash.io',
+      isProd: true,
+    }),
+    false
+  );
+
+  // Rejects malformed or javascript: origins
+  assert.equal(isAllowedOrigin({ origin: 'not-a-url', isProd: false }), false);
+  assert.equal(isAllowedOrigin({ origin: 'javascript:alert(1)', isProd: false }), false);
+
+  // Allows localhost in dev, rejects localhost cross-origin in prod
+  assert.equal(
+    isAllowedOrigin({ origin: 'http://localhost:5173', isProd: false }),
+    true
+  );
+  assert.equal(
+    isAllowedOrigin({ origin: 'http://127.0.0.1:3001', isProd: false }),
+    true
+  );
+  assert.equal(
+    isAllowedOrigin({
+      origin: 'http://localhost:5173',
+      hostHeader: 'letterdash.example.com',
+      isProd: true,
+    }),
+    false
+  );
+});
+
+test('checkSlidingWindowRateLimit enforces max messages per window and expires old entries', () => {
+  const timestamps: number[] = [];
+  for (let i = 0; i < 30; i++) {
+    assert.equal(checkSlidingWindowRateLimit(timestamps, 1000 + i * 10, 30, 1000), true);
+  }
+  // 31st within same second is rejected
+  assert.equal(checkSlidingWindowRateLimit(timestamps, 1500, 30, 1000), false);
+  // After oldest entry falls outside the 1000ms window, new message is accepted
+  assert.equal(checkSlidingWindowRateLimit(timestamps, 2001, 30, 1000), true);
+});

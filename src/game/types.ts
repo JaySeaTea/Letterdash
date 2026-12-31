@@ -92,7 +92,13 @@ export interface RankedPlayer {
 
 export type ClientMessage =
   | { type: 'room:create'; name: string; playerId: string }
-  | { type: 'room:join'; code: string; name: string; playerId: string }
+  | {
+      type: 'room:join';
+      code: string;
+      name: string;
+      playerId: string;
+      sessionToken?: string;
+    }
   | { type: 'room:update_settings'; settings: Partial<RoomSettings> }
   | { type: 'room:roll_letter' }
   | { type: 'room:start_round' }
@@ -122,6 +128,12 @@ export type ClientMessage =
   | { type: 'ping' };
 
 export type ServerMessage =
+  | {
+      type: 'session:token';
+      code: string;
+      playerId: string;
+      sessionToken: string;
+    }
   | { type: 'room:state'; room: RoomSnapshot; youId: string }
   | { type: 'room:error'; message: string; code?: string }
   | { type: 'pong'; serverNow: number };

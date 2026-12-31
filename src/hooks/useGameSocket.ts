@@ -4,6 +4,34 @@ import type { ClientMessage, RoomSnapshot, ServerMessage } from '../game/types';
 const PLAYER_ID_KEY = 'letterdash.playerId.v1';
 const PLAYER_NAME_KEY = 'letterdash.playerName.v1';
 const LAST_ROOM_KEY = 'letterdash.lastRoom.v1';
+const SESSION_TOKEN_PREFIX = 'letterdash.sessionToken.v1.';
+
+function getSessionTokenKey(code: string): string {
+  return `${SESSION_TOKEN_PREFIX}${code.trim().toUpperCase()}`;
+}
+
+export function loadRoomSessionToken(code: string): string | undefined {
+  if (typeof window === 'undefined' || !code) return undefined;
+  try {
+    const value = window.localStorage.getItem(getSessionTokenKey(code));
+    return value && value.length > 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveRoomSessionToken(code: string, token: string | null): void {
+  if (typeof window === 'undefined' || !code) return;
+  try {
+    if (token) {
+      window.localStorage.setItem(getSessionTokenKey(code), token);
+    } else {
+      window.localStorage.removeItem(getSessionTokenKey(code));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function getOrCreatePlayerId(): string {
   if (typeof window === 'undefined') return 'ssr-player';
@@ -75,7 +103,11 @@ export function useGameSocket() {
   const pingIntervalRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const pendingQueueRef = useRef<ClientMessage[]>([]);
-  const activeSessionRef = useRef<{ code: string; name: string } | null>(null);
+  const activeSessionRef = useRef<{
+    code: string;
+    name: string;
+    sessionToken?: string;
+  } | null>(null);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -90,17 +122,21 @@ export function useGameSocket() {
 
   const send = useCallback(
     (msg: ClientMessage) => {
+      let outbound: ClientMessage = msg;
       if (msg.type === 'room:create') {
         activeSessionRef.current = null;
         savePlayerName(msg.name);
       } else if (msg.type === 'room:join') {
-        activeSessionRef.current = { code: msg.code.toUpperCase(), name: msg.name };
+        const upperCode = msg.code.trim().toUpperCase();
+        const token = msg.sessionToken ?? loadRoomSessionToken(upperCode);
+        outbound = token ? { ...msg, code: upperCode, sessionToken: token } : { ...msg, code: upperCode };
+        activeSessionRef.current = { code: upperCode, name: msg.name, sessionToken: token };
         savePlayerName(msg.name);
       }
-      if (!sendRaw(msg)) {
+      if (!sendRaw(outbound)) {
         // Queue safe non-duplicate mutations during brief reconnects
-        if (msg.type !== 'ping') {
-          pendingQueueRef.current.push(msg);
+        if (outbound.type !== 'ping') {
+          pendingQueueRef.current.push(outbound);
         }
       }
     },
@@ -122,16 +158,18 @@ export function useGameSocket() {
       if (!mountedRef.current) return;
       setStatus('connected');
 
-      // Rejoin active room automatically on reconnect
+      // Rejoin active room automatically on reconnect using stored sessionToken
       const savedSession = activeSessionRef.current;
       const pid = getOrCreatePlayerId();
       if (savedSession) {
+        const token = savedSession.sessionToken ?? loadRoomSessionToken(savedSession.code);
         ws.send(
           JSON.stringify({
             type: 'room:join',
             code: savedSession.code,
             name: savedSession.name,
             playerId: pid,
+            ...(token ? { sessionToken: token } : {}),
           } satisfies ClientMessage)
         );
       }
@@ -155,7 +193,15 @@ export function useGameSocket() {
       if (!mountedRef.current) return;
       try {
         const msg = JSON.parse(String(event.data)) as ServerMessage;
-        if (msg.type === 'room:state') {
+        if (msg.type === 'session:token') {
+          saveRoomSessionToken(msg.code, msg.sessionToken);
+          const current = activeSessionRef.current;
+          activeSessionRef.current = {
+            code: msg.code,
+            name: current?.code === msg.code ? current.name : loadSavedPlayerName(),
+            sessionToken: msg.sessionToken,
+          };
+        } else if (msg.type === 'room:state') {
           setServerOffsetMs(msg.room.serverNow - Date.now());
           setRoom(msg.room);
           setYouId(msg.youId);
@@ -163,7 +209,14 @@ export function useGameSocket() {
           saveLastRoomCode(msg.room.code);
           const me = msg.room.players.find((p) => p.id === msg.youId);
           if (me) {
-            activeSessionRef.current = { code: msg.room.code, name: me.name };
+            activeSessionRef.current = {
+              code: msg.room.code,
+              name: me.name,
+              sessionToken:
+                activeSessionRef.current?.code === msg.room.code
+                  ? activeSessionRef.current.sessionToken ?? loadRoomSessionToken(msg.room.code)
+                  : loadRoomSessionToken(msg.room.code),
+            };
           }
           // Sync URL ?room=CODE without reloading so refresh/sharing works cleanly
           const url = new URL(window.location.href);
@@ -173,7 +226,11 @@ export function useGameSocket() {
           }
         } else if (msg.type === 'room:error') {
           setError(msg.message);
-          if (msg.code === 'ROOM_NOT_FOUND') {
+          if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'SESSION_INVALID') {
+            const failedCode = activeSessionRef.current?.code ?? loadLastRoomCode();
+            if (failedCode) {
+              saveRoomSessionToken(failedCode, null);
+            }
             activeSessionRef.current = null;
             saveLastRoomCode('');
           }
@@ -219,6 +276,10 @@ export function useGameSocket() {
   }, [connect]);
 
   const leaveRoom = useCallback(() => {
+    const leavingCode = activeSessionRef.current?.code ?? loadLastRoomCode();
+    if (leavingCode) {
+      saveRoomSessionToken(leavingCode, null);
+    }
     activeSessionRef.current = null;
     saveLastRoomCode('');
     setRoom(null);
