@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="TN Junction Games icon">
+  <defs>
+    <linearGradient id="hubBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4338CA" />
+      <stop offset="55%" stop-color="#312E81" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+    <linearGradient id="hubBevel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#A5B4FC" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.4" />
+    </linearGradient>
+    <linearGradient id="goldDie" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+    <linearGradient id="cobaltTile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+
+  <!-- Twilight-indigo hub tile -->
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#hubBg)" />
+  <rect x="18" y="18" width="476" height="476" rx="96" ry="96" fill="none" stroke="url(#hubBevel)" stroke-width="9" />
+
+  <!-- Soft celebratory glow -->
+  <circle cx="256" cy="206" r="154" fill="#6366F1" opacity="0.28" />
+
+  <!-- Sparkles -->
+  <path d="M104 92 L111 112 L131 119 L111 126 L104 146 L97 126 L77 119 L97 112 Z" fill="#FDE68A" />
+  <path d="M408 82 L413 96 L427 101 L413 106 L408 120 L403 106 L389 101 L403 96 Z" fill="#93C5FD" />
+  <circle cx="424" cy="260" r="8" fill="#FDA4AF" />
+  <circle cx="88" cy="272" r="7" fill="#6EE7B7" />
+
+  <!-- Back-left: Mini cobalt Letterdash "L" tile -->
+  <g transform="translate(152 208) rotate(-18)">
+    <rect x="-66" y="-66" width="132" height="132" rx="28" fill="url(#cobaltTile)" stroke="#1E1B4B" stroke-width="9" />
+    <path d="M-28 -36 C-28 -42 -23 -46 -17 -46 H-5 C1 -46 6 -42 6 -36 V14 H34 C40 14 44 19 44 25 V36 C44 42 40 46 34 46 H-17 C-23 46 -28 42 -28 36 Z" fill="#FFFFFF" />
+  </g>
+
+  <!-- Back-right: Tilted playing card (Heart Ace) -->
+  <g transform="translate(352 204) rotate(17)">
+    <rect x="-60" y="-82" width="120" height="164" rx="20" fill="#FFFFFF" stroke="#1E1B4B" stroke-width="9" />
+    <text x="-40" y="-44" fill="#DC2626" font-family="'Bricolage Grotesque', system-ui, sans-serif" font-size="36" font-weight="800">A</text>
+    <path d="M0 32 C-34 8 -46 -18 -26 -34 C-14 -44 -2 -34 0 -22 C2 -34 14 -44 26 -34 C46 -18 34 8 0 32 Z" fill="#DC2626" />
+  </g>
+
+  <!-- Front-center: Playful golden-amber die showing 5 -->
+  <g transform="translate(256 226) rotate(-4)">
+    <rect x="-78" y="-78" width="156" height="156" rx="34" fill="url(#goldDie)" stroke="#1E1B4B" stroke-width="10" />
+    <rect x="-66" y="-66" width="132" height="132" rx="24" fill="none" stroke="#FEF3C7" stroke-width="5" opacity="0.7" />
+    <circle cx="-36" cy="-36" r="14" fill="#1E1B4B" />
+    <circle cx="36" cy="-36" r="14" fill="#1E1B4B" />
+    <circle cx="0" cy="0" r="14" fill="#B91C1C" />
+    <circle cx="-36" cy="36" r="14" fill="#1E1B4B" />
+    <circle cx="36" cy="36" r="14" fill="#1E1B4B" />
+  </g>
+
+  <!-- Crisp dark footer strip -->
+  <rect x="44" y="366" width="424" height="82" rx="26" fill="#0F172A" opacity="0.52" />
+  <text
+    x="256"
+    y="428"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="'Bricolage Grotesque', 'DM Sans', system-ui, -apple-system, sans-serif"
+    font-size="60"
+    font-weight="800"
+    letter-spacing="1"
+  >TNJ GAMES</text>
+</svg>

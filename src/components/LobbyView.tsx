@@ -1,6 +1,8 @@
 import { Users } from 'lucide-react';
 import type { CategoryPack, RoomSnapshot } from '../game/types';
+import type { GameType } from '../hub/types';
 import { AdminSetupPanel } from './AdminSetupPanel';
+import { GameSwitcher } from './hub/GameSwitcher';
 import { LetterDie } from './LetterDie';
 import { QrCodeCard } from './QrCodeCard';
 
@@ -12,6 +14,8 @@ interface LobbyViewProps {
   onRollLetter: () => void;
   onStartRound: () => void;
   onOpenCustomPacks: () => void;
+  activeGameType?: GameType;
+  onSelectGame?: (gameType: GameType) => void;
 }
 
 export function LobbyView({
@@ -22,6 +26,8 @@ export function LobbyView({
   onRollLetter,
   onStartRound,
   onOpenCustomPacks,
+  activeGameType = 'letterdash',
+  onSelectGame,
 }: LobbyViewProps) {
   const isAdmin = room.adminId === youId;
   const adminPlayer = room.players.find((p) => p.id === room.adminId);
@@ -30,9 +36,18 @@ export function LobbyView({
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left column: QR code + Active Players */}
+        {/* Left column: QR code + Game Switcher + Active Players */}
         <div className="lg:col-span-5 space-y-5">
-          <QrCodeCard roomCode={room.code} />
+          <QrCodeCard roomCode={room.code} iconSrc="/icons/letterdash.svg" />
+
+          {onSelectGame && (
+            <GameSwitcher
+              activeGameType={activeGameType}
+              isAdmin={isAdmin}
+              onSelectGame={onSelectGame}
+              compact
+            />
+          )}
 
           <section className="bg-white dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] rounded-2xl p-5">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E4E0D8] dark:border-[#2E3340]">

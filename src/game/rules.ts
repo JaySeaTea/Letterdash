@@ -273,16 +273,9 @@ export function computeRankings(
 }
 
 /**
- * Generates a readable 4-character room code excluding ambiguous chars (0, O, I, 1).
+ * Generates a readable 6-character room code excluding ambiguous chars (0, O, I, 1).
  */
-export function generateRoomCode(randomFn: () => number = Math.random): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(randomFn() * chars.length)];
-  }
-  return code;
-}
+export { generateRoomCode } from '../hub/roomCode';
 
 /**
  * Formats seconds into M:SS tabular string.

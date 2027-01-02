@@ -1,3 +1,5 @@
+import type { GameType, HubRoomSnapshot } from '../hub/types';
+
 export type GamePhase =
   | 'LOBBY'
   | 'PLAYING'
@@ -91,13 +93,20 @@ export interface RankedPlayer {
 }
 
 export type ClientMessage =
-  | { type: 'room:create'; name: string; playerId: string }
+  | { type: 'room:create'; name: string; playerId: string; gameType?: GameType }
   | {
       type: 'room:join';
       code: string;
       name: string;
       playerId: string;
       sessionToken?: string;
+    }
+  | { type: 'hub:select_game'; gameType: GameType }
+  | {
+      type: 'game:action';
+      gameType: GameType;
+      action: string;
+      payload?: Record<string, unknown>;
     }
   | { type: 'room:update_settings'; settings: Partial<RoomSettings> }
   | { type: 'room:roll_letter' }
@@ -135,6 +144,7 @@ export type ServerMessage =
       playerId: string;
       sessionToken: string;
     }
+  | { type: 'hub:state'; hub: HubRoomSnapshot; youId: string }
   | { type: 'room:state'; room: RoomSnapshot; youId: string }
   | { type: 'room:error'; message: string; code?: string }
   | { type: 'pong'; serverNow: number };

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Dices, QrCode, Users } from 'lucide-react';
 import { loadSavedPlayerName } from '../hooks/useGameSocket';
+import { ROOM_CODE_LENGTH, normalizeRoomCode } from '../hub/roomCode';
+import { GAME_CATALOG, HUB_ICON_PATH, type GameType } from '../hub/types';
 
 interface LandingViewProps {
   initialRoomCode: string;
   error: string | null;
   onClearError: () => void;
-  onCreateRoom: (name: string) => void;
+  onCreateRoom: (name: string, gameType: GameType) => void;
   onJoinRoom: (code: string, name: string) => void;
 }
 
@@ -20,13 +22,16 @@ export function LandingView({
   const [mode, setMode] = useState<'host' | 'join'>(
     initialRoomCode ? 'join' : 'host'
   );
+  const [selectedGame, setSelectedGame] = useState<GameType>('letterdash');
   const [name, setName] = useState<string>(() => loadSavedPlayerName());
-  const [roomCode, setRoomCode] = useState<string>(initialRoomCode.toUpperCase());
+  const [roomCode, setRoomCode] = useState<string>(normalizeRoomCode(initialRoomCode));
   const [localError, setLocalError] = useState<string | null>(null);
   const joinCardRef = useRef<HTMLDivElement | null>(null);
   const didInitialScrollRef = useRef(false);
 
   const activeError = localError || error;
+  const activeGameMeta =
+    GAME_CATALOG.find((g) => g.id === selectedGame) ?? GAME_CATALOG[0];
 
   // On deep-link arrival (?room=CODE / #room=CODE), scroll once directly to
   // the "Join with Code" card so mobile players land on code entry immediately.
@@ -55,9 +60,9 @@ export function LandingView({
     }
 
     if (mode === 'join') {
-      const cleanCode = roomCode.trim().toUpperCase();
-      if (cleanCode.length !== 4) {
-        setLocalError('Enter the 4-character room code.');
+      const cleanCode = normalizeRoomCode(roomCode);
+      if (cleanCode.length !== ROOM_CODE_LENGTH) {
+        setLocalError(`Enter the ${ROOM_CODE_LENGTH}-character room code.`);
         return;
       }
       setLocalError(null);
@@ -66,96 +71,124 @@ export function LandingView({
     } else {
       setLocalError(null);
       onClearError();
-      onCreateRoom(trimmedName);
+      onCreateRoom(trimmedName, selectedGame);
     }
   };
 
   return (
-    <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-14 lg:py-20">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-        {/* Left: Editorial Overview & Rules */}
+    <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 lg:py-16">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        {/* Left: Hub Overview & Game Catalog */}
         <div className="lg:col-span-7 space-y-8">
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div className="inline-flex items-center gap-3.5">
               <img
-                src="/favicon.svg"
-                alt="Letterdash logo"
+                src={HUB_ICON_PATH}
+                alt="TN Junction Games logo"
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl shadow-sm ring-1 ring-black/5 dark:ring-white/10 shrink-0"
               />
               <div>
                 <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] leading-none">
-                  Letterdash
+                  TN Junction Games
                 </p>
-                <p className="text-xs sm:text-sm font-medium text-[#57534E] dark:text-[#A1A6B3] mt-1">
-                  Live Word Party Game
+                <p className="text-xs sm:text-sm font-medium text-[#57534E] dark:text-[#A1A6B3] mt-1 font-mono-tabular">
+                  games.tnjunction.net
                 </p>
               </div>
             </div>
 
             <h1
-              className="font-display text-5xl sm:text-6xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] leading-[1.03]"
+              className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] leading-[1.04]"
               style={{ textWrap: 'balance' }}
             >
-              The classic word race, rebuilt for phones.
+              One live room for every game night favorite.
             </h1>
             <p className="text-base sm:text-lg text-[#57534E] dark:text-[#A1A6B3] max-w-xl leading-relaxed">
-              Scan a QR code to gather everyone in one live room. Roll the letter die, race a synced countdown clock across any category, and score unique answers with automatic duplicate checks and alliteration bonuses.
+              Scan one QR code to gather everyone around the table. Start with Letterdash, 10,000, Shut the Box, Left Center Right, Yahtzee, or War — and switch games anytime without losing your seats.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6 border-t border-[#E4E0D8] dark:border-[#2E3340]">
+          {/* Interactive Game Catalog */}
+          <div className="space-y-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#57534E] dark:text-[#A1A6B3]">
+              6 Games Ready to Play
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {GAME_CATALOG.map((game) => {
+                const isSelected = selectedGame === game.id;
+                return (
+                  <button
+                    key={game.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedGame(game.id);
+                      setMode('host');
+                      setLocalError(null);
+                    }}
+                    className={`p-4 rounded-2xl border text-left transition-all flex items-start gap-3.5 ${
+                      isSelected
+                        ? 'bg-white dark:bg-[#1A1D24] border-[#1D4ED8] dark:border-[#3B82F6] shadow-sm ring-1 ring-[#1D4ED8]/20'
+                        : 'bg-[#EFECE6]/55 dark:bg-[#1A1D24]/70 border-[#E4E0D8] dark:border-[#2E3340] hover:bg-white dark:hover:bg-[#1A1D24] hover:border-[#C8C2B8] dark:hover:border-[#3E4656]'
+                    }`}
+                  >
+                    <img
+                      src={game.icon}
+                      alt={`${game.name} icon`}
+                      className="w-12 h-12 rounded-xl shrink-0 shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h2 className="font-display text-base font-bold text-[#18181B] dark:text-[#F4F4F6] truncate">
+                          {game.name}
+                        </h2>
+                        <span className="text-[11px] font-mono-tabular font-semibold text-[#57534E] dark:text-[#A1A6B3] shrink-0">
+                          {game.minPlayers}–{game.maxPlayers}p
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#57534E] dark:text-[#A1A6B3] mt-1 leading-relaxed">
+                        {game.tagline}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-5 border-t border-[#E4E0D8] dark:border-[#2E3340]">
             <div className="space-y-1.5">
               <QrCode className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
-                Instant QR Join
-              </h2>
+              <h3 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
+                6-Character Room Codes
+              </h3>
               <p className="text-sm text-[#57534E] dark:text-[#A1A6B3] leading-relaxed">
-                No accounts or downloads. First player in runs the room and plays too.
+                Unambiguous codes and instant QR links — zero accounts or downloads.
               </p>
             </div>
             <div className="space-y-1.5">
               <Dices className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
-                Alliteration Bonus
-              </h2>
+              <h3 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
+                Fair Server Rolls
+              </h3>
               <p className="text-sm text-[#57534E] dark:text-[#A1A6B3] leading-relaxed">
-                Earn +1 point for every word matching the rolled letter, ignoring filler words.
+                All dice, timers, scoring, and shuffled decks run live on the server.
               </p>
             </div>
             <div className="space-y-1.5">
               <Users className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
-                Host-Led Scoring
-              </h2>
+              <h3 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F6]">
+                Stay Together
+              </h3>
               <p className="text-sm text-[#57534E] dark:text-[#A1A6B3] leading-relaxed">
-                Duplicates auto-flag while the host reviews each prompt with live updates for everyone.
-              </p>
-            </div>
-          </div>
-
-          {/* Sample Tabletop Card Preview */}
-          <div className="hidden sm:flex items-center gap-5 p-5 rounded-2xl bg-[#EFECE6]/70 dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] max-w-xl">
-            <div className="w-16 h-16 rounded-xl bg-[#1D4ED8] dark:bg-[#2563EB] text-white font-display text-4xl font-extrabold flex items-center justify-center shrink-0">
-              B
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-xs font-medium text-[#57534E] dark:text-[#A1A6B3]">
-                Example Scoring · Letter B
-              </p>
-              <p className="text-sm font-semibold text-[#18181B] dark:text-[#F4F4F6]">
-                “Big Brown Bear” <span className="text-[#57534E] dark:text-[#A1A6B3] font-normal">→ 3 words starting with B</span>
-              </p>
-              <p className="text-xs font-mono-tabular text-[#047857] dark:text-[#34D399] font-semibold">
-                1 base + 2 alliteration = 3 pts · “and”, “the” ignored
+                Switch between all 6 games inside the same room without re-inviting anyone.
               </p>
             </div>
           </div>
         </div>
 
         {/* Right: Host / Join Card */}
-        <div ref={joinCardRef} className="lg:col-span-5 scroll-mt-20">
+        <div ref={joinCardRef} className="lg:col-span-5 scroll-mt-20 lg:sticky lg:top-20">
           <div className="bg-white dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] rounded-2xl p-6 sm:p-7 space-y-6">
-            {/* Segmented Mode Control */}
             <div
               className="grid grid-cols-2 gap-1 p-1 bg-[#F7F5F0] dark:bg-[#232730] border border-[#E4E0D8] dark:border-[#2E3340] rounded-xl"
               role="tablist"
@@ -176,7 +209,7 @@ export function LandingView({
                     : 'text-[#57534E] dark:text-[#A1A6B3] hover:text-[#18181B] dark:hover:text-[#F4F4F6]'
                 }`}
               >
-                Host New Game
+                Host New Room
               </button>
               <button
                 type="button"
@@ -198,13 +231,36 @@ export function LandingView({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'host' && (
+                <div>
+                  <label
+                    htmlFor="host-game-select"
+                    className="block text-sm font-semibold text-[#18181B] dark:text-[#F4F4F6] mb-1.5"
+                  >
+                    Starting Game
+                  </label>
+                  <select
+                    id="host-game-select"
+                    value={selectedGame}
+                    onChange={(e) => setSelectedGame(e.target.value as GameType)}
+                    className="w-full min-h-[50px] px-4 rounded-xl border border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none text-sm font-semibold text-[#18181B] dark:text-[#F4F4F6]"
+                  >
+                    {GAME_CATALOG.map((game) => (
+                      <option key={game.id} value={game.id}>
+                        {game.name} ({game.minPlayers}–{game.maxPlayers} players)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {mode === 'join' && (
                 <div>
                   <label
                     htmlFor="join-room-code"
                     className="block text-sm font-semibold text-[#18181B] dark:text-[#F4F4F6] mb-1.5"
                   >
-                    Room Code
+                    6-Character Room Code
                   </label>
                   <input
                     id="join-room-code"
@@ -214,15 +270,15 @@ export function LandingView({
                       const next = e.target.value
                         .toUpperCase()
                         .replace(/[^A-Z0-9]/g, '')
-                        .slice(0, 4);
+                        .slice(0, ROOM_CODE_LENGTH);
                       setRoomCode(next);
                       setLocalError(null);
                     }}
-                    placeholder="e.g., K7MP"
-                    maxLength={4}
+                    placeholder="e.g., K7MP2W"
+                    maxLength={ROOM_CODE_LENGTH}
                     autoCapitalize="characters"
                     autoComplete="off"
-                    className="w-full min-h-[52px] px-4 rounded-xl border border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none font-mono-tabular text-xl font-bold tracking-[0.22em] text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280] uppercase"
+                    className="w-full min-h-[52px] px-4 rounded-xl border border-[#E4E0D8] dark:border-[#2E3340] bg-[#F7F5F0] dark:bg-[#232730] focus:bg-white dark:focus:bg-[#1A1D24] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] focus:outline-none font-mono-tabular text-xl font-bold tracking-[0.16em] text-[#18181B] dark:text-[#F4F4F6] placeholder:text-[#78716C] dark:placeholder:text-[#6B7280] uppercase"
                   />
                 </div>
               )}
@@ -262,21 +318,26 @@ export function LandingView({
                 type="submit"
                 className="w-full min-h-[52px] px-5 py-3 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] active:scale-[0.99] text-white text-base font-bold inline-flex items-center justify-center gap-2 transition-all shadow-sm"
               >
-                <span>{mode === 'host' ? 'Create Game Room' : 'Join Game'}</span>
+                <span>
+                  {mode === 'host'
+                    ? `Create ${activeGameMeta.shortName} Room`
+                    : 'Join Game Room'}
+                </span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
 
             <p className="text-xs text-[#57534E] dark:text-[#A1A6B3] text-center leading-relaxed">
               {mode === 'host'
-                ? 'You will get a scannable QR code immediately and join as Player 1 & Admin.'
+                ? 'You will get a scannable QR code and 6-character code immediately.'
                 : 'Scanned a QR code? Your room code is filled in automatically.'}
             </p>
           </div>
         </div>
       </div>
+
       <p className="mt-10 text-center text-[11px] font-mono-tabular text-[#78716C] dark:text-[#6B7280]">
-        Letterdash v1.1.0
+        TN Junction Games v1.2.0
       </p>
     </main>
   );

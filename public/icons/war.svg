@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="War card game icon">
+  <defs>
+    <linearGradient id="warBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#DC2626" />
+      <stop offset="100%" stop-color="#7F1D1D" />
+    </linearGradient>
+    <linearGradient id="warBevel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCA5A5" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#450A0A" stop-opacity="0.5" />
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#warBg)" />
+  <rect x="18" y="18" width="476" height="476" rx="96" ry="96" fill="none" stroke="url(#warBevel)" stroke-width="9" />
+
+  <!-- Subtle radial clash glow -->
+  <circle cx="256" cy="212" r="144" fill="#F97316" opacity="0.22" />
+
+  <!-- Left card: Ace of Spades -->
+  <g transform="translate(182 214) rotate(-17)">
+    <rect x="-74" y="-102" width="148" height="204" rx="22" fill="#FFFFFF" stroke="#450A0A" stroke-width="9" />
+    <text x="-52" y="-58" fill="#18181B" font-family="'Bricolage Grotesque', system-ui, sans-serif" font-size="40" font-weight="800">A</text>
+    <!-- Spade glyph -->
+    <path d="M0 -34 C-34 -2 -44 26 -24 40 C-12 48 -2 38 -1 30 L-12 58 H12 L1 30 C2 38 12 48 24 40 C44 26 34 -2 0 -34 Z" fill="#18181B" />
+  </g>
+
+  <!-- Right card: Ace of Hearts -->
+  <g transform="translate(330 214) rotate(17)">
+    <rect x="-74" y="-102" width="148" height="204" rx="22" fill="#FFFDF7" stroke="#450A0A" stroke-width="9" />
+    <text x="-52" y="-58" fill="#DC2626" font-family="'Bricolage Grotesque', system-ui, sans-serif" font-size="40" font-weight="800">A</text>
+    <!-- Heart glyph -->
+    <path d="M0 44 C-42 14 -52 -20 -28 -38 C-14 -48 -2 -36 0 -22 C2 -36 14 -48 28 -38 C52 -20 42 14 0 44 Z" fill="#DC2626" />
+  </g>
+
+  <!-- Golden clash starburst in center -->
+  <polygon
+    points="256,120 272,172 320,152 290,198 338,218 286,232 300,282 256,252 212,282 226,232 174,218 222,198 192,152 240,172"
+    fill="#FBBF24"
+    stroke="#450A0A"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Footer -->
+  <rect x="44" y="366" width="424" height="82" rx="26" fill="#450A0A" opacity="0.58" />
+  <text
+    x="256"
+    y="428"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="'Bricolage Grotesque', 'DM Sans', system-ui, sans-serif"
+    font-size="70"
+    font-weight="800"
+    letter-spacing="4"
+  >WAR</text>
+</svg>

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { AlertCircle, Check, Copy, Share2 } from 'lucide-react';
+import { HUB_ICON_PATH } from '../hub/types';
 import { triggerHaptic } from '../utils/haptics';
 
 interface QrCodeCardProps {
   roomCode: string;
+  iconSrc?: string;
 }
 
 function fallbackCopyText(text: string): boolean {
@@ -32,7 +34,7 @@ function fallbackCopyText(text: string): boolean {
   }
 }
 
-export function QrCodeCard({ roomCode }: QrCodeCardProps) {
+export function QrCodeCard({ roomCode, iconSrc = HUB_ICON_PATH }: QrCodeCardProps) {
   const [svgMarkup, setSvgMarkup] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
@@ -117,8 +119,8 @@ export function QrCodeCard({ roomCode }: QrCodeCardProps) {
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: `Join Letterdash Room ${roomCode}`,
-          text: `Scan or open this link to join our Letterdash game (Code: ${roomCode}).`,
+          title: `Join Game Room ${roomCode}`,
+          text: `Scan or open this link to join our game room on games.tnjunction.net (Code: ${roomCode}).`,
           url: joinUrl,
         });
       } catch {
@@ -133,7 +135,7 @@ export function QrCodeCard({ roomCode }: QrCodeCardProps) {
     <div className="bg-white dark:bg-[#1A1D24] border border-[#E4E0D8] dark:border-[#2E3340] rounded-2xl p-6 flex flex-col items-center text-center">
       <div className="inline-flex items-center gap-2.5">
         <img
-          src="/favicon.svg"
+          src={iconSrc}
           alt=""
           aria-hidden="true"
           className="w-7 h-7 rounded-lg ring-1 ring-black/5 dark:ring-white/10 shrink-0"
@@ -160,7 +162,7 @@ export function QrCodeCard({ roomCode }: QrCodeCardProps) {
         <p className="text-xs text-[#57534E] dark:text-[#A1A6B3] font-medium">Room Code</p>
         <p
           data-testid="room-code"
-          className="font-mono-tabular text-4xl font-bold tracking-[0.18em] text-[#18181B] dark:text-[#F4F4F6] mt-1 pl-[0.18em]"
+          className="font-mono-tabular text-3xl sm:text-4xl font-bold tracking-[0.14em] text-[#18181B] dark:text-[#F4F4F6] mt-1 pl-[0.14em]"
         >
           {roomCode}
         </p>

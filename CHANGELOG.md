@@ -9,6 +9,18 @@ This project follows [Semantic Versioning](https://semver.org/):
 
 Keep `package.json` `"version"` and this file in sync on every release.
 
+## [1.2.0] - 2027-01-01
+
+### Added
+- **Unified Party Game Hub (`games.tnjunction.net`):** Refactored into a single Express + WebSocket container with a shared `RoomManager`, pluggable `GameEngine` contract, and live in-room game switching (`hub:select_game`, `game:action`, `hub:state`) preserving player rosters and server-side session tokens.
+- **6-Character Unambiguous Room Codes:** Upgraded code generation, validation, QR/invite links, URL deep-linking, and reconnect storage keys to 6 uppercase characters (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, excluding `0/O/1/I`) with cross-room collision avoidance.
+- **5 New Server-Authoritative Games:** Added **10,000 (5 Dice / Farkle)**, **Shut the Box**, **Left Center Right (LCR)**, **Yahtzee** (shared 13-category scorecard, upper +35 bonus, Yahtzee +100 bonus & joker handling), and **War** (2–4 seat 52-card battle with even round-robin dealing, multi-way war tie-breakers, hidden server decks, and spectator queue).
+- **Custom Hub & Per-Game Icons:** Added a dedicated **TN Junction Games** hub icon (`public/icons/hub.svg`) plus matching icons for **10,000**, **Shut the Box**, **LCR**, **Yahtzee**, and **War** alongside the existing **Letterdash** icon.
+- **Hub API Catalog:** `/api/info` now includes the list of active `games` alongside `version: "1.2.0"`.
+
+### Changed
+- Preserved all existing WebSocket security controls (timing-safe server-only `sessionTokens`, Origin/Host/X-Forwarded-Host checks, 16 KB payload limit, 30 msg/s sliding-window rate limits, structured logs with zero tokens or raw answer dumps, and `noServer` `/ws` upgrades), backward-compatible Letterdash messages, and Docker deployment configuration.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

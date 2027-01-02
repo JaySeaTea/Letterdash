@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Left Center Right game icon">
+  <defs>
+    <linearGradient id="lcrBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E11D48" />
+      <stop offset="100%" stop-color="#881337" />
+    </linearGradient>
+    <linearGradient id="lcrBevel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDA4AF" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#4C0519" stop-opacity="0.45" />
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#lcrBg)" />
+  <rect x="18" y="18" width="476" height="476" rx="96" ry="96" fill="none" stroke="url(#lcrBevel)" stroke-width="9" />
+
+  <!-- Decorative poker chips -->
+  <g transform="translate(256 294)">
+    <circle cx="-118" cy="10" r="34" fill="#FBBF24" stroke="#4C0519" stroke-width="7" />
+    <circle cx="-118" cy="10" r="19" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="9 6" />
+    <circle cx="118" cy="10" r="34" fill="#FBBF24" stroke="#4C0519" stroke-width="7" />
+    <circle cx="118" cy="10" r="19" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="9 6" />
+    <circle cx="0" cy="24" r="36" fill="#60A5FA" stroke="#4C0519" stroke-width="7" />
+    <circle cx="0" cy="24" r="21" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="9 6" />
+  </g>
+
+  <!-- Three LCR dice -->
+  <g font-family="'Bricolage Grotesque', system-ui, sans-serif" font-weight="800" text-anchor="middle">
+    <!-- L die -->
+    <g transform="translate(128 190) rotate(-14)">
+      <rect x="-56" y="-56" width="112" height="112" rx="24" fill="#FFFFFF" stroke="#4C0519" stroke-width="9" />
+      <text x="0" y="25" fill="#1D4ED8" font-size="72">L</text>
+    </g>
+    <!-- C die (center highlight) -->
+    <g transform="translate(256 156) rotate(2)">
+      <rect x="-62" y="-62" width="124" height="124" rx="26" fill="#FDE68A" stroke="#4C0519" stroke-width="9" />
+      <text x="0" y="27" fill="#B45309" font-size="76">C</text>
+    </g>
+    <!-- R die -->
+    <g transform="translate(384 190) rotate(14)">
+      <rect x="-56" y="-56" width="112" height="112" rx="24" fill="#FFFFFF" stroke="#4C0519" stroke-width="9" />
+      <text x="0" y="25" fill="#047857" font-size="72">R</text>
+    </g>
+  </g>
+
+  <!-- Footer -->
+  <rect x="44" y="366" width="424" height="82" rx="26" fill="#4C0519" opacity="0.54" />
+  <text
+    x="256"
+    y="428"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="'Bricolage Grotesque', 'DM Sans', system-ui, sans-serif"
+    font-size="70"
+    font-weight="800"
+    letter-spacing="4"
+  >LCR</text>
+</svg>

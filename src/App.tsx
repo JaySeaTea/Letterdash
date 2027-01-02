@@ -6,6 +6,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LogOut, Moon, Sun, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { CustomPacksModal } from './components/CustomPacksModal';
+import { LcrView } from './components/games/LcrView';
+import { ShutTheBoxView } from './components/games/ShutTheBoxView';
+import { TenThousandView } from './components/games/TenThousandView';
+import { WarView } from './components/games/WarView';
+import { YahtzeeView } from './components/games/YahtzeeView';
+import { GameSwitcher } from './components/hub/GameSwitcher';
+import { HubRoomShell } from './components/hub/HubRoomShell';
 import { LandingView } from './components/LandingView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LobbyView } from './components/LobbyView';
@@ -13,6 +20,8 @@ import { PlayView } from './components/PlayView';
 import { ScoringView } from './components/ScoringView';
 import { loadCustomPacks, saveCustomPacks } from './game/categories';
 import type { CategoryPack, RoomSnapshot } from './game/types';
+import { isValidRoomCode, normalizeRoomCode } from './hub/roomCode';
+import { HUB_ICON_PATH, getGameCatalogEntry, type GameType } from './hub/types';
 import {
   getOrCreatePlayerId,
   loadLastRoomCode,
@@ -39,15 +48,15 @@ function readUrlRoomCode(): string {
   if (typeof window === 'undefined') return '';
   try {
     const params = new URLSearchParams(window.location.search);
-    let code = (params.get('room') ?? '').trim().toUpperCase();
+    let code = normalizeRoomCode(params.get('room') ?? '');
     if (!code && window.location.hash) {
       const hashStr = window.location.hash.replace(/^#/, '');
       const hashParams = new URLSearchParams(
         hashStr.includes('=') ? hashStr : `room=${hashStr}`
       );
-      code = (hashParams.get('room') ?? '').trim().toUpperCase();
+      code = normalizeRoomCode(hashParams.get('room') ?? '');
     }
-    return /^[A-Z0-9]{4}$/.test(code) ? code : '';
+    return isValidRoomCode(code) ? code : '';
   } catch {
     return '';
   }
@@ -55,12 +64,15 @@ function readUrlRoomCode(): string {
 
 export default function App() {
   const {
+    hub,
     room,
     youId,
     status,
     error,
     serverOffsetMs,
     send,
+    selectGame,
+    sendGameAction,
     clearError,
     leaveRoom,
   } = useGameSocket();
@@ -95,7 +107,7 @@ export default function App() {
 
   // Seamless auto-rejoin on accidental refresh when room URL matches last room
   useEffect(() => {
-    if (autoRejoinedRef.current || room || status !== 'connected') return;
+    if (autoRejoinedRef.current || hub || status !== 'connected') return;
     const savedName = loadSavedPlayerName();
     const lastRoom = loadLastRoomCode();
     if (initialRoomCode && savedName && lastRoom === initialRoomCode) {
@@ -109,12 +121,27 @@ export default function App() {
         ...(sessionToken ? { sessionToken } : {}),
       });
     }
-  }, [initialRoomCode, room, send, status]);
+  }, [hub, initialRoomCode, send, status]);
 
-  // Expose active phase on body for clean automated state checks
+  // Expose active game/phase on body for automated state checks
   useEffect(() => {
-    document.body.dataset.phase = room ? room.phase : 'LANDING';
-  }, [room]);
+    document.body.dataset.game = hub ? hub.gameType : 'HUB';
+    if (!hub) {
+      document.body.dataset.phase = 'LANDING';
+    } else if (hub.gameType === 'letterdash' && hub.letterdash) {
+      document.body.dataset.phase = hub.letterdash.phase;
+    } else if (hub.gameType === 'ten_thousand' && hub.tenThousand) {
+      document.body.dataset.phase = hub.tenThousand.phase;
+    } else if (hub.gameType === 'shut_the_box' && hub.shutTheBox) {
+      document.body.dataset.phase = hub.shutTheBox.phase;
+    } else if (hub.gameType === 'lcr' && hub.lcr) {
+      document.body.dataset.phase = hub.lcr.phase;
+    } else if (hub.gameType === 'yahtzee' && hub.yahtzee) {
+      document.body.dataset.phase = hub.yahtzee.phase;
+    } else if (hub.gameType === 'war' && hub.war) {
+      document.body.dataset.phase = hub.war.phase;
+    }
+  }, [hub]);
 
   const handleToggleMute = () => {
     const next = !muted;
@@ -127,12 +154,13 @@ export default function App() {
   };
 
   const handleCreateRoom = useCallback(
-    (name: string) => {
+    (name: string, gameType: GameType) => {
       soundEngine.unlock();
       send({
         type: 'room:create',
         name,
         playerId: getOrCreatePlayerId(),
+        gameType,
       });
     },
     [send]
@@ -247,7 +275,17 @@ export default function App() {
     [handleUpdateSettings, room?.settings.categoryCount]
   );
 
-  const isMidGame = room?.phase === 'PLAYING' || room?.phase === 'SCORING';
+  const isAdmin = Boolean(hub && hub.adminId === youId);
+  const activeGameMeta = hub ? getGameCatalogEntry(hub.gameType) : null;
+  const isMidGame =
+    (hub?.gameType === 'letterdash' &&
+      (room?.phase === 'PLAYING' || room?.phase === 'SCORING')) ||
+    (hub?.gameType === 'ten_thousand' && hub.tenThousand?.phase === 'PLAYING') ||
+    (hub?.gameType === 'shut_the_box' && hub.shutTheBox?.phase === 'PLAYING') ||
+    (hub?.gameType === 'lcr' && hub.lcr?.phase === 'PLAYING') ||
+    (hub?.gameType === 'yahtzee' && hub.yahtzee?.phase === 'PLAYING') ||
+    (hub?.gameType === 'war' && hub.war?.phase === 'PLAYING');
+
   const leaveConfirm = useTwoTapConfirm(leaveRoom, 3500);
 
   return (
@@ -258,26 +296,26 @@ export default function App() {
           <a
             href="/"
             onClick={(e) => {
-              if (!room) e.preventDefault();
+              if (!hub) e.preventDefault();
             }}
             className="inline-flex items-center gap-2 font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#18181B] dark:text-[#F4F4F6] whitespace-nowrap shrink-0"
           >
             <img
-              src="/favicon.svg"
+              src={activeGameMeta ? activeGameMeta.icon : HUB_ICON_PATH}
               alt=""
               aria-hidden="true"
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg ring-1 ring-black/5 dark:ring-white/10 shrink-0"
             />
-            <span>Letterdash</span>
+            <span>{activeGameMeta ? activeGameMeta.shortName : 'TN Junction Games'}</span>
           </a>
 
-          {room && (
+          {hub && (
             <div className="hidden sm:flex items-center gap-2 text-xs font-medium text-[#57534E] dark:text-[#A1A6B3] whitespace-nowrap">
               <span>Room</span>
               <span className="font-mono-tabular font-bold text-[#18181B] dark:text-[#F4F4F6]">
-                {room.code}
+                {hub.code}
               </span>
-              {room.currentRound > 0 && (
+              {hub.gameType === 'letterdash' && room && room.currentRound > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">
@@ -318,7 +356,7 @@ export default function App() {
               )}
             </button>
 
-            {room && (
+            {hub && (
               <button
                 type="button"
                 onClick={() => {
@@ -351,7 +389,7 @@ export default function App() {
           className="bg-[#B45309]/10 dark:bg-[#F59E0B]/15 border-b border-[#B45309]/25 dark:border-[#F59E0B]/30 px-4 py-2 text-center text-xs font-semibold text-[#B45309] dark:text-[#FBBF24] inline-flex items-center justify-center gap-2"
         >
           <img
-            src="/favicon.svg"
+            src={HUB_ICON_PATH}
             alt=""
             aria-hidden="true"
             className="w-4 h-4 rounded shrink-0 opacity-90"
@@ -361,9 +399,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Active Phase Content */}
+      {/* Room-level error banner inside active hub rooms */}
+      {hub && error && (
+        <div
+          role="alert"
+          className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4"
+        >
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#B91C1C]/25 dark:border-[#F87171]/30 bg-[#B91C1C]/[0.06] dark:bg-[#DC2626]/15 px-4 py-2.5 text-sm font-medium text-[#B91C1C] dark:text-[#F87171]">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={clearError}
+              className="text-xs font-bold underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Game Routing */}
       <div className="flex-1">
-        {!room ? (
+        {!hub ? (
           <LandingView
             initialRoomCode={initialRoomCode}
             error={error}
@@ -371,50 +428,117 @@ export default function App() {
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
           />
-        ) : room.phase === 'LOBBY' ? (
-          <LobbyView
-            room={room}
-            youId={youId}
-            customPacks={customPacks}
-            onUpdateSettings={handleUpdateSettings}
-            onRollLetter={handleRollLetter}
-            onStartRound={handleStartRound}
-            onOpenCustomPacks={() => setCustomModalOpen(true)}
-          />
-        ) : room.phase === 'PLAYING' ? (
-          <PlayView
-            room={room}
-            youId={youId}
-            serverOffsetMs={serverOffsetMs}
-            onUpdateAnswer={handleUpdateAnswer}
-            onFlushAnswers={handleFlushAnswers}
-            onToggleReady={handleToggleReady}
-            onEndRoundEarly={handleEndRoundEarly}
-          />
-        ) : room.phase === 'SCORING' ? (
-          <ScoringView
-            room={room}
-            youId={youId}
-            onAdvanceCategory={handleAdvanceCategory}
-            onSetPlayerScore={handleSetPlayerScore}
-            onFinishRound={handleFinishRound}
-          />
+        ) : hub.gameType === 'letterdash' && room ? (
+          room.phase === 'LOBBY' ? (
+            <LobbyView
+              room={room}
+              youId={youId}
+              customPacks={customPacks}
+              onUpdateSettings={handleUpdateSettings}
+              onRollLetter={handleRollLetter}
+              onStartRound={handleStartRound}
+              onOpenCustomPacks={() => setCustomModalOpen(true)}
+              activeGameType={hub.gameType}
+              onSelectGame={selectGame}
+            />
+          ) : room.phase === 'PLAYING' ? (
+            <PlayView
+              room={room}
+              youId={youId}
+              serverOffsetMs={serverOffsetMs}
+              onUpdateAnswer={handleUpdateAnswer}
+              onFlushAnswers={handleFlushAnswers}
+              onToggleReady={handleToggleReady}
+              onEndRoundEarly={handleEndRoundEarly}
+            />
+          ) : room.phase === 'SCORING' ? (
+            <ScoringView
+              room={room}
+              youId={youId}
+              onAdvanceCategory={handleAdvanceCategory}
+              onSetPlayerScore={handleSetPlayerScore}
+              onFinishRound={handleFinishRound}
+            />
+          ) : (
+            <div className="space-y-6">
+              <LeaderboardView
+                room={room}
+                youId={youId}
+                customPacks={customPacks}
+                onUpdateSettings={handleUpdateSettings}
+                onRollLetter={handleRollLetter}
+                onStartRound={handleStartRound}
+                onOpenCustomPacks={() => setCustomModalOpen(true)}
+                onPlayAgain={handlePlayAgain}
+                onLeaveRoom={leaveRoom}
+              />
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
+                <GameSwitcher
+                  activeGameType={hub.gameType}
+                  isAdmin={isAdmin}
+                  onSelectGame={selectGame}
+                />
+              </div>
+            </div>
+          )
         ) : (
-          <LeaderboardView
-            room={room}
-            youId={youId}
-            customPacks={customPacks}
-            onUpdateSettings={handleUpdateSettings}
-            onRollLetter={handleRollLetter}
-            onStartRound={handleStartRound}
-            onOpenCustomPacks={() => setCustomModalOpen(true)}
-            onPlayAgain={handlePlayAgain}
-            onLeaveRoom={leaveRoom}
-          />
+          <HubRoomShell hub={hub} youId={youId} onSelectGame={selectGame}>
+            {hub.gameType === 'ten_thousand' && hub.tenThousand && (
+              <TenThousandView
+                state={hub.tenThousand}
+                players={hub.players}
+                youId={youId}
+                isAdmin={isAdmin}
+                onAction={(action, payload) =>
+                  sendGameAction('ten_thousand', action, payload)
+                }
+              />
+            )}
+            {hub.gameType === 'shut_the_box' && hub.shutTheBox && (
+              <ShutTheBoxView
+                state={hub.shutTheBox}
+                players={hub.players}
+                youId={youId}
+                isAdmin={isAdmin}
+                onAction={(action, payload) =>
+                  sendGameAction('shut_the_box', action, payload)
+                }
+              />
+            )}
+            {hub.gameType === 'lcr' && hub.lcr && (
+              <LcrView
+                state={hub.lcr}
+                players={hub.players}
+                youId={youId}
+                isAdmin={isAdmin}
+                onAction={(action, payload) => sendGameAction('lcr', action, payload)}
+              />
+            )}
+            {hub.gameType === 'yahtzee' && hub.yahtzee && (
+              <YahtzeeView
+                state={hub.yahtzee}
+                players={hub.players}
+                youId={youId}
+                isAdmin={isAdmin}
+                onAction={(action, payload) =>
+                  sendGameAction('yahtzee', action, payload)
+                }
+              />
+            )}
+            {hub.gameType === 'war' && hub.war && (
+              <WarView
+                state={hub.war}
+                players={hub.players}
+                youId={youId}
+                isAdmin={isAdmin}
+                onAction={(action, payload) => sendGameAction('war', action, payload)}
+              />
+            )}
+          </HubRoomShell>
         )}
       </div>
 
-      {/* Custom Saved Category Lists Modal */}
+      {/* Custom Saved Category Lists Modal (Letterdash) */}
       <CustomPacksModal
         isOpen={customModalOpen}
         customPacks={customPacks}

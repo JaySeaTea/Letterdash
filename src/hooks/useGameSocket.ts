@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, RoomSnapshot, ServerMessage } from '../game/types';
+import { ROOM_CODE_LENGTH, normalizeRoomCode } from '../hub/roomCode';
+import type { GameType, HubRoomSnapshot } from '../hub/types';
 
 const PLAYER_ID_KEY = 'letterdash.playerId.v1';
 const PLAYER_NAME_KEY = 'letterdash.playerName.v1';
@@ -7,7 +9,7 @@ const LAST_ROOM_KEY = 'letterdash.lastRoom.v1';
 const SESSION_TOKEN_PREFIX = 'letterdash.sessionToken.v1.';
 
 function getSessionTokenKey(code: string): string {
-  return `${SESSION_TOKEN_PREFIX}${code.trim().toUpperCase()}`;
+  return `${SESSION_TOKEN_PREFIX}${normalizeRoomCode(code)}`;
 }
 
 export function loadRoomSessionToken(code: string): string | undefined {
@@ -80,7 +82,7 @@ export function saveLastRoomCode(code: string): void {
   if (typeof window === 'undefined') return;
   try {
     if (code) {
-      window.localStorage.setItem(LAST_ROOM_KEY, code.toUpperCase());
+      window.localStorage.setItem(LAST_ROOM_KEY, normalizeRoomCode(code));
     } else {
       window.localStorage.removeItem(LAST_ROOM_KEY);
     }
@@ -92,7 +94,8 @@ export function saveLastRoomCode(code: string): void {
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 export function useGameSocket() {
-  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [hub, setHub] = useState<HubRoomSnapshot | null>(null);
+  const [legacyRoom, setLegacyRoom] = useState<RoomSnapshot | null>(null);
   const [youId, setYouId] = useState<string>(() => getOrCreatePlayerId());
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [error, setError] = useState<string | null>(null);
@@ -127,14 +130,15 @@ export function useGameSocket() {
         activeSessionRef.current = null;
         savePlayerName(msg.name);
       } else if (msg.type === 'room:join') {
-        const upperCode = msg.code.trim().toUpperCase();
+        const upperCode = normalizeRoomCode(msg.code);
         const token = msg.sessionToken ?? loadRoomSessionToken(upperCode);
-        outbound = token ? { ...msg, code: upperCode, sessionToken: token } : { ...msg, code: upperCode };
+        outbound = token
+          ? { ...msg, code: upperCode, sessionToken: token }
+          : { ...msg, code: upperCode };
         activeSessionRef.current = { code: upperCode, name: msg.name, sessionToken: token };
         savePlayerName(msg.name);
       }
       if (!sendRaw(outbound)) {
-        // Queue safe non-duplicate mutations during brief reconnects
         if (outbound.type !== 'ping') {
           pendingQueueRef.current.push(outbound);
         }
@@ -143,9 +147,32 @@ export function useGameSocket() {
     [sendRaw]
   );
 
+  const selectGame = useCallback(
+    (gameType: GameType) => {
+      send({ type: 'hub:select_game', gameType });
+    },
+    [send]
+  );
+
+  const sendGameAction = useCallback(
+    (gameType: GameType, action: string, payload?: Record<string, unknown>) => {
+      send({
+        type: 'game:action',
+        gameType,
+        action,
+        ...(payload ? { payload } : {}),
+      });
+    },
+    [send]
+  );
+
   const connect = useCallback(() => {
     if (!mountedRef.current) return;
-    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
@@ -158,7 +185,6 @@ export function useGameSocket() {
       if (!mountedRef.current) return;
       setStatus('connected');
 
-      // Rejoin active room automatically on reconnect using stored sessionToken
       const savedSession = activeSessionRef.current;
       const pid = getOrCreatePlayerId();
       if (savedSession) {
@@ -174,13 +200,11 @@ export function useGameSocket() {
         );
       }
 
-      // Flush queued messages
       const queued = pendingQueueRef.current.splice(0);
       for (const item of queued) {
         ws.send(JSON.stringify(item));
       }
 
-      // Keepalive & clock sync ping
       if (pingIntervalRef.current) window.clearInterval(pingIntervalRef.current);
       pingIntervalRef.current = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -201,24 +225,49 @@ export function useGameSocket() {
             name: current?.code === msg.code ? current.name : loadSavedPlayerName(),
             sessionToken: msg.sessionToken,
           };
+        } else if (msg.type === 'hub:state') {
+          setServerOffsetMs(msg.hub.serverNow - Date.now());
+          setHub(msg.hub);
+          setLegacyRoom(null);
+          setYouId(msg.youId);
+          setError(null);
+          saveLastRoomCode(msg.hub.code);
+          const me = msg.hub.players.find((p) => p.id === msg.youId);
+          if (me) {
+            activeSessionRef.current = {
+              code: msg.hub.code,
+              name: me.name,
+              sessionToken:
+                activeSessionRef.current?.code === msg.hub.code
+                  ? activeSessionRef.current.sessionToken ?? loadRoomSessionToken(msg.hub.code)
+                  : loadRoomSessionToken(msg.hub.code),
+            };
+          }
+          const url = new URL(window.location.href);
+          if (url.searchParams.get('room') !== msg.hub.code) {
+            url.searchParams.set('room', msg.hub.code);
+            window.history.replaceState({}, '', url.toString());
+          }
         } else if (msg.type === 'room:state') {
+          // Backward compatibility with legacy Letterdash-only state frames
           setServerOffsetMs(msg.room.serverNow - Date.now());
-          setRoom(msg.room);
+          setLegacyRoom(msg.room);
+          setHub({
+            code: msg.room.code,
+            gameType: 'letterdash',
+            adminId: msg.room.adminId,
+            players: msg.room.players.map((p) => ({
+              id: p.id,
+              name: p.name,
+              connected: p.connected,
+              isAdmin: p.isAdmin,
+            })),
+            serverNow: msg.room.serverNow,
+            letterdash: msg.room,
+          });
           setYouId(msg.youId);
           setError(null);
           saveLastRoomCode(msg.room.code);
-          const me = msg.room.players.find((p) => p.id === msg.youId);
-          if (me) {
-            activeSessionRef.current = {
-              code: msg.room.code,
-              name: me.name,
-              sessionToken:
-                activeSessionRef.current?.code === msg.room.code
-                  ? activeSessionRef.current.sessionToken ?? loadRoomSessionToken(msg.room.code)
-                  : loadRoomSessionToken(msg.room.code),
-            };
-          }
-          // Sync URL ?room=CODE without reloading so refresh/sharing works cleanly
           const url = new URL(window.location.href);
           if (url.searchParams.get('room') !== msg.room.code) {
             url.searchParams.set('room', msg.room.code);
@@ -282,32 +331,37 @@ export function useGameSocket() {
     }
     activeSessionRef.current = null;
     saveLastRoomCode('');
-    setRoom(null);
+    setHub(null);
+    setLegacyRoom(null);
     setError(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
     if (url.hash) {
       const hashStr = url.hash.replace(/^#/, '');
-      const isRoomHash =
-        /(?:^|&)room=/i.test(hashStr) || /^[A-Za-z0-9]{4}$/.test(hashStr);
+      const hashCodeRe = new RegExp(`^[A-Za-z0-9]{${ROOM_CODE_LENGTH}}$`);
+      const isRoomHash = /(?:^|&)room=/i.test(hashStr) || hashCodeRe.test(hashStr);
       if (isRoomHash) {
         url.hash = '';
       }
     }
     window.history.replaceState({}, '', url.toString());
-    // Reconnect socket cleanly so server drops membership for this room
     if (wsRef.current) {
       wsRef.current.close();
     }
   }, []);
 
+  const room = hub?.letterdash ?? legacyRoom;
+
   return {
+    hub,
     room,
     youId,
     status,
     error,
     serverOffsetMs,
     send,
+    selectGame,
+    sendGameAction,
     clearError,
     leaveRoom,
   };

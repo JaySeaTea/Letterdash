@@ -1,3 +1,7 @@
+import { isValidRoomCode } from '../hub/roomCode';
+
+export { isValidRoomCode };
+
 /**
  * Pure, dependency-free validation and sanitization helpers shared by server.ts
  * and unit tests. Safe for strict TypeScript and ESM runtime execution.
@@ -16,7 +20,6 @@ export const RATE_LIMIT_MAX_MSGS = 30;
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 const PLAYER_ID_RE = /^[A-Za-z0-9._-]+$/;
-const ROOM_CODE_RE = /^[A-Z0-9]{4}$/;
 
 /**
  * Checks whether a value is a non-null, non-array plain object.
@@ -37,10 +40,6 @@ export function sanitizeText(value: unknown, maxLen: number): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, limit);
-}
-
-export function isValidRoomCode(value: unknown): value is string {
-  return typeof value === 'string' && ROOM_CODE_RE.test(value.trim().toUpperCase());
 }
 
 export function isValidPlayerId(value: unknown): value is string {

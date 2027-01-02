@@ -30,11 +30,16 @@ test('isPlainObject rejects primitives, null, and arrays', () => {
 });
 
 test('isValidRoomCode and isValidPlayerId validate identifiers strictly', () => {
-  assert.equal(isValidRoomCode('K7MP'), true);
-  assert.equal(isValidRoomCode('ab12'), true);
-  assert.equal(isValidRoomCode('K7M'), false);
-  assert.equal(isValidRoomCode('K7MPX'), false);
-  assert.equal(isValidRoomCode('K7-P'), false);
+  assert.equal(isValidRoomCode('K7MP2W'), true);
+  assert.equal(isValidRoomCode('ab23cd'), true);
+  assert.equal(isValidRoomCode('K7MP'), false);
+  assert.equal(isValidRoomCode('K7MP2'), false);
+  assert.equal(isValidRoomCode('K7MP2WX'), false);
+  assert.equal(isValidRoomCode('K7MP0W'), false);
+  assert.equal(isValidRoomCode('K7MPOW'), false);
+  assert.equal(isValidRoomCode('K7MP1W'), false);
+  assert.equal(isValidRoomCode('K7MPIW'), false);
+  assert.equal(isValidRoomCode('K7-P2W'), false);
 
   assert.equal(isValidPlayerId('p_123456'), true);
   assert.equal(isValidPlayerId('550e8400-e29b-41d4-a716-446655440000'), true);
